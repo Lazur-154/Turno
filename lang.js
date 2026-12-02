@@ -1022,6 +1022,7 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     admHelp:'Kód firmy je to, čo ti príde v poznámke pri platbe. Predĺženie sa počíta od dnešného dňa, alebo od konca predplatného, ak ešte platí.',
     admCode:'Kód', admEmail:'E-mail vlastníka', admUntil:'Platí do', admLeft:'Zostáva', admType:'Typ', admPeople:'Ľudí',
     admConfirmExtend:'Predĺžiť predplatné firme {kod} o {obd}?', admMonth:'jeden mesiac', admYear:'jeden rok', admExtended:'{kod} – platí do {d}',
+    noteAdd:'Pridať poznámku', noteEdit:'Upraviť poznámku', noteShiftTitle:'Poznámka k zmene', noteShiftHint:'Napr. „odišiel som skôr, dohodnuté so šéfom“. Majiteľ ju uvidí pri tvojej zmene.',
     admLimitPrompt:'Nový limit ľudí pre firmu {kod}:', admLimitNow:'Teraz', admBadNumber:'Zlé číslo', admLimitDone:'{kod} – limit {n}'
   });
   add('en',{
@@ -1043,6 +1044,7 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     admHelp:'The business code is what you receive in the payment reference. Extension counts from today, or from the end of the subscription if it is still valid.',
     admCode:'Code', admEmail:'Owner e-mail', admUntil:'Valid until', admLeft:'Left', admType:'Type', admPeople:'People',
     admConfirmExtend:'Extend the subscription of {kod} by {obd}?', admMonth:'one month', admYear:'one year', admExtended:'{kod} – valid until {d}',
+    noteAdd:'Add a note', noteEdit:'Edit note', noteShiftTitle:'Shift note', noteShiftHint:'E.g. “left early, agreed with the boss”. The owner will see it with your shift.',
     admLimitPrompt:'New people limit for {kod}:', admLimitNow:'Now', admBadNumber:'Invalid number', admLimitDone:'{kod} – limit {n}'
   });
   add('de',{
@@ -1064,6 +1066,7 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     admHelp:'Der Firmencode steht im Verwendungszweck der Zahlung. Die Verlängerung zählt ab heute bzw. ab Abo-Ende, falls es noch gilt.',
     admCode:'Code', admEmail:'E-Mail des Inhabers', admUntil:'Gültig bis', admLeft:'Verbleibend', admType:'Typ', admPeople:'Personen',
     admConfirmExtend:'Abo von {kod} um {obd} verlängern?', admMonth:'einen Monat', admYear:'ein Jahr', admExtended:'{kod} – gültig bis {d}',
+    noteAdd:'Notiz hinzufügen', noteEdit:'Notiz bearbeiten', noteShiftTitle:'Notiz zur Schicht', noteShiftHint:'Z. B. „früher gegangen, mit dem Chef abgesprochen“. Der Inhaber sieht sie bei deiner Schicht.',
     admLimitPrompt:'Neues Personenlimit für {kod}:', admLimitNow:'Aktuell', admBadNumber:'Ungültige Zahl', admLimitDone:'{kod} – Limit {n}'
   });
 })(window.LANGS);

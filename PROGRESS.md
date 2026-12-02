@@ -65,3 +65,16 @@ Neotestované (chýbajú kľúče, ktoré môžeš vytvoriť len ty): reálny ch
 8. **Rýchlosť** – po prihlásení 1 dotaz na nastavenia + 6 paralelne (predtým 6–7 za sebou, zamestnanci aktívni a archivovaní zvlášť).
 
 Navyše: ochrana proti dvojkliku pri píchaní (klient aj server – `pg_advisory_xact_lock`).
+
+## Fáza 4 – Testovanie botmi ✅
+
+`npm run test:boti` (Playwright, Node) – všetko v `tests/`:
+- `seed.js` – 3 firmy (píše majiteľ / zamestnanci z mobilu + **GPS polomer** / QR stanica), 3 majitelia + 17 zamestnancov (6/6/5) = **20 účtov**, roly a rôzne sadzby, odpracované zmeny na overenie výpočtov. Údaje do `tests/accounts.json` (v `.gitignore`). `cleanup.js` všetko zmaže (spúšťa sa aj automaticky na konci).
+- `run-boti.js` – **všetkých 20 naraz** (20 browser contextov, 10 mobil iPhone 13 / Pixel 7, 10 desktop), prihlásenie v tej istej sekunde (bariéra), všetci zamestnanci firmy 2 pípnu príchod naraz, dvojklik, ten istý účet na 2 zariadeniach, výpadok siete (`setOffline`), GPS v polomere aj mimo, stanica cez `?stanica=TOKEN`, neplatný/cudzí token. Prepínač `--vlny` = 2 vlny po 10 (nebolo treba).
+- `boti/bezpecnost.js` – priame volania API: anon čítanie tabuliek, zamestnanec A → dáta B/C (čítať/meniť/mazať), povýšenie na majiteľa/admina, zmena vlastnej sadzby, majiteľ A → firma B, podvrhnutie zamestnanca inej firmy, predĺženie vlastného predplatného, falošný webhook (401), hromadné skúšanie kódov.
+- Auth: registrácia, prihlásenie pred potvrdením, potvrdenie (token ako `generateLink`), odhlásenie, reset hesla, zlé heslo, GDPR zmazanie. **Google login sa automatizovať nedá** → ručné testovanie.
+- Zber: chyby konzoly, 4xx/5xx (oddelené očakávané pri negatívnych testoch), screenshot + Playwright trace pri zlyhaní (`tests/output/`), čas každého kroku (> 2 s označené), kontrola hodín × sadzba proti nezávislému výpočtu zo zmien, kontrola, či sa nezobrazujú dáta inej firmy.
+
+**Výsledok posledného (3.) kola: 195/195 kontrol OK, 0 kritických, 0 vysokých** – detail a história kôl v `BUGS.md`.
+
+Ďalšie testy: `npm run test:i18n` (preklady), `node tests/layout-check.js` (360 px), `node tests/smoke-auth.js`, `node tests/smoke-pay.js`, `node tests/unit/verify-webhook.test.mjs`.

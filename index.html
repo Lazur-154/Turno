@@ -309,6 +309,8 @@ input:not([type=checkbox]):not([type=radio]),select,textarea{min-height:44px}
 a.btn{display:inline-flex;align-items:center;justify-content:center}
 .btn.danger{padding:10px 14px}
 .toggle{display:inline-flex;align-items:center}
+.shift-note{font-size:13px;color:var(--bone-dim);margin-top:6px;white-space:pre-wrap;word-break:break-word}
+.note-row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:6px}
 .offline-bar{background:var(--rust);color:#fff;text-align:center;padding:8px 12px;font-size:14px;font-weight:600}
 @media(max-width:430px){
   .person{grid-template-columns:1fr auto;row-gap:10px}
@@ -869,6 +871,8 @@ function todayISO(){return iso(new Date())}
 /* Databaza vracia chyby ako kratke kody, tu z nich robime vetu pre cloveka. */
 function punchErr(e){
   const m = String((e&&e.message)||'');
+  /* po odmietnuti polohy chceme pri dalsom pokuse cerstvu polohu (clovek mohol prave prist) */
+  if(/prilis_daleko|mimo_oblasti|poloha_chyba/.test(m)) S.geoFresh=true;
   if(!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(m)) return t('errOffline');
   if(m.indexOf('already on shift')>=0) return t('errAlreadyOnShift');
   if(m.indexOf('predplatne_vyprsalo')>=0) return t('lockedEmpMsg');
@@ -899,7 +903,7 @@ function getPos(timeoutMs){
       pos=>{ if(done)return; done=true; clearTimeout(t);
              resolve({lat:pos.coords.latitude, lon:pos.coords.longitude, acc:pos.coords.accuracy}); },
       ()=>{ if(done)return; done=true; clearTimeout(t); resolve(null); },
-      {enableHighAccuracy:true, timeout:timeoutMs||12000, maximumAge:30000});
+      {enableHighAccuracy:true, timeout:timeoutMs||12000, maximumAge: S.geoFresh ? 0 : 30000});
   });
 }
 /* Zisti stav opravnenia na polohu bez toho, aby sme rovno pytali GPS
@@ -1321,6 +1325,12 @@ const DB = {
     if(!LIVE){ MEM.settings.emp_opravy=v; return; }
     await sbop(()=>sb.from('settings').update({emp_opravy:v}).eq('owner_id',S.ownerId));
   },
+  async empPoznamka(code, shiftId, text){
+    if(!LIVE){ const sh=MEM.shifts.find(x=>x.id===shiftId); if(sh) sh.poznamka=text||null; return {id:shiftId, poznamka:text||null}; }
+    const data = await sbop(()=>sb.rpc('emp_poznamka',{p_code:code, p_shift:shiftId, p_text:text}));
+    if(data && data.error) throw new Error(data.error);
+    return data;
+  },
   async empUpravCas(code, shiftId, arrival, departure){
     if(!LIVE){
       const sh=MEM.shifts.find(x=>x.id===shiftId); if(sh){ sh.arrival=arrival; sh.departure=departure; } return sh;
@@ -1575,6 +1585,7 @@ const DB = {
     const data = await sbop(()=>sb.rpc('emp_start_geo',{p_code:code,
       p_lat:(pos&&pos.lat)??null, p_lon:(pos&&pos.lon)??null,
       p_acc:(pos&&pos.acc)??null, p_qr:qr||null}));
+    if(data && data.error) throw new Error(data.error);
     return (Array.isArray(data)?data[0]:data)||null;
   },
 
@@ -1628,6 +1639,7 @@ const DB = {
       p_code:code, p_shift:shiftId, p_action:action,
       p_lat:(pos&&pos.lat)??null, p_lon:(pos&&pos.lon)??null,
       p_acc:(pos&&pos.acc)??null, p_qr:qr||null}));
+    if(data && data.error) throw new Error(data.error);
     return data||null;
   },
   /* Samoobslusne vratenie omylom ukoncenej zmeny (dnes, len ta posledna). */
@@ -1657,6 +1669,7 @@ const DB = {
       return demoStationPunch(me);
     }
     const data = await sbop(()=>sb.rpc('emp_punch_station',{p_code:code, p_station:stationToken}));
+    if(data && data.error) throw new Error(data.error);
     return data||null;
   },
 
@@ -1683,6 +1696,11 @@ const DB = {
   },
   /* Stanica (anonymna, len s tokenom v URL) si dotiahne zoznam tvari
      vsetkych zamestnancov toho isteho vlastnika cez SECURITY DEFINER RPC. */
+  /* Je odkaz na stanicu platny? (neplatny = hned jasna hlaska, nie tiche zlyhanie pri skenovani) */
+  async stationCheck(stationToken){
+    if(!LIVE) return true;
+    return !!(await sbop(()=>sb.rpc('station_check',{p_station:stationToken})));
+  },
   async stationFaceData(stationToken){
     if(!LIVE){
       return MEM.employees.filter(e=>e.face_descriptors&&e.face_descriptors.length)
@@ -1698,6 +1716,7 @@ const DB = {
       return demoStationPunch(me);
     }
     const data = await sbop(()=>sb.rpc('emp_punch_station_face',{p_employee_id:employeeId, p_station:stationToken}));
+    if(data && data.error) throw new Error(data.error);
     return data||null;
   },
 
@@ -1857,13 +1876,24 @@ function seedDemo(){
 const root=document.getElementById('root');
 const modalHost=document.getElementById('modal');
 
+/* Prekreslenie prihlasovacich obrazoviek nesmie zmazat, co clovek prave pise
+   (napr. ked sa medzitym dotiahne cennik). Zachovame hodnoty poli aj fokus. */
+function keepInputs(fn){
+  const vals={}; let focusId=null, selS=null, selE=null;
+  root.querySelectorAll('input[id],textarea[id]').forEach(el=>{ if(!el.readOnly) vals[el.id]=el.value; });
+  const a=document.activeElement;
+  if(a && a.id && root.contains(a)){ focusId=a.id; try{ selS=a.selectionStart; selE=a.selectionEnd; }catch(e){} }
+  fn();
+  Object.keys(vals).forEach(id=>{ const el=document.getElementById(id); if(el && vals[id] && !el.value) el.value=vals[id]; });
+  if(focusId){ const el=document.getElementById(focusId); if(el){ try{ el.focus({preventScroll:true}); if(selS!==null) el.setSelectionRange(selS,selE); }catch(e){} } }
+}
 function render(){
   if(S.stationToken){ root.innerHTML=viewStation(false); return; }
   if(S.scannerOpen){ root.innerHTML=viewStation(true); return; }
   if(S.recovery){ root.innerHTML=viewResetPassword(); return; }
   if(S.loading && !S.role){ root.innerHTML=`<div class="boot-load" aria-busy="true"><div class="logo">turn<b>o</b></div><div class="spinner"></div></div>`; return; }
   if(S.onboarding){ root.innerHTML=viewOnboarding(); return; }
-  if(!S.role){ root.innerHTML = S.landing ? viewLanding() : viewLogin(); return; }
+  if(!S.role){ keepInputs(()=>{ root.innerHTML = S.landing ? viewLanding() : viewLogin(); }); return; }
   setTimeout(()=>{ if(S.showQR && S.view==='settings') drawQR(); },0);
   const st = subState();
   S.readonly = (st==='locked');
@@ -1971,7 +2001,7 @@ function viewOwnerLogin(){
   return `
     <div class="fg">
       <div><label>${t('email')}</label>
-        <input id="li-email" type="email" autocomplete="username" inputmode="email" style="padding:15px"></div>
+        <input id="li-email" type="email" autocomplete="username" inputmode="email" style="padding:15px" value="${esc(S.lastLoginEmail||'')}"></div>
       <div><label>${t('password')}</label>
         <input id="li-pass" type="password" autocomplete="current-password" style="padding:15px"></div>
     </div>
@@ -2293,6 +2323,7 @@ function card(s){
       <div>
         <div class="name">${esc(e.name)}</div>
         <div class="plan">${esc(planLabel(s))}</div>
+        ${s.poznamka?`<div class="shift-note" data-test="owner-note">📝 ${esc(s.poznamka)}</div>`:''}
       </div>
       ${rate}
     </div>
@@ -2375,6 +2406,7 @@ function planDayDetail(key){
         <button class="sr-del" data-act="del-shift" data-id="${sh.id}">${t('removeShift')}</button>
       </div>
       ${brs(sh).length?`<div class="sr-breaks">${breakList(sh,true)}</div>`:''}
+      ${sh.poznamka?`<div class="sr-breaks shift-note">📝 ${esc(sh.poznamka)}</div>`:''}
     </div>`;
   }).join('') : `<p class="help" style="margin:10px 0">${t('nobody')}</p>`;
   return `<div class="panel" style="margin-top:14px">
@@ -2524,7 +2556,8 @@ function dayDetail(key){
       <td>${bb>0?num(bb,1):'\u2013'}</td><td>${num(h,1)}</td>
       <td>${money(c)}${paidNote}</td>
       <td style="text-align:right"><button class="sr-edit" data-act="fix" data-id="${s.id}">${t('fix')}</button></td></tr>
-      ${brs(s).length?`<tr class="brk-tr"><td colspan="7">${breakList(s,true)}</td></tr>`:''}`;
+      ${brs(s).length?`<tr class="brk-tr"><td colspan="7">${breakList(s,true)}</td></tr>`:''}
+      ${s.poznamka?`<tr class="brk-tr"><td colspan="7" class="shift-note" data-test="hist-note">📝 ${esc(s.poznamka)}</td></tr>`:''}`;
   }).join('');
   return `<div class="panel" style="margin-top:14px">
     <div class="eyebrow" style="margin-bottom:10px">${head}</div>
@@ -3408,6 +3441,9 @@ async function startStation(mode){
   const video=document.getElementById('station-video');
   if(!video) return;
   try{
+    if(!(await DB.stationCheck(currentStationToken()))){ stationSetMsg(t('stationBadStation'), 'err'); return; }
+  }catch(e){ stationSetMsg(stationErrMsg(e), 'err'); return; }
+  try{
     stationStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}, audio:false});
   }catch(e){
     stationSetMsg((e&&e.name==='NotFoundError')?t('stationCamMissing'):t('stationCamDenied'), 'err');
@@ -3494,6 +3530,15 @@ async function startStation(mode){
   }
   requestAnimationFrame(faceTick);
 }
+function stationErrMsg(e){
+  const m=String((e&&e.message)||'');
+  if(m.indexOf('zla_stanica')>=0) return t('stationBadStation');
+  if(m.indexOf('prilis_rychlo')>=0) return t('errTooFast');
+  if(m.indexOf('predplatne_vyprsalo')>=0) return t('lockedEmpMsg');
+  if(m.indexOf('too_many')>=0) return t('errTooMany');
+  if(!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(m)) return t('errOffline');
+  return t('stationBadCode');
+}
 async function handleStationCode(raw){
   const m=/^TURNO-EMP:(.+)$/.exec(String(raw||'').trim());
   if(!m) return;
@@ -3505,8 +3550,7 @@ async function handleStationCode(raw){
     const label = r.action==='in' ? t('arrive') : r.action==='break' ? t('breakStart') : t('breakEnd');
     stationSetMsg((r.name?r.name+' — ':'')+label+' ✓', 'ok');
   }catch(e){
-    const msg=String((e&&e.message)||'');
-    stationSetMsg(msg.indexOf('zla_stanica')>=0 ? t('stationBadStation') : t('stationBadCode'), 'err');
+    stationSetMsg(stationErrMsg(e), 'err');
   }
   setTimeout(()=>{ stationBusy=false; stationSetMsg(stationFaceReady?t('stationReadyFace'):t('stationReady'), null); }, 3500);
 }
@@ -3519,8 +3563,7 @@ async function handleStationFace(employeeId, name){
     const label = r.action==='in' ? t('arrive') : r.action==='break' ? t('breakStart') : t('breakEnd');
     stationSetMsg((((r&&r.name)||name)?((r&&r.name)||name)+' — ':'')+label+' ✓', 'ok');
   }catch(e){
-    const msg=String((e&&e.message)||'');
-    stationSetMsg(msg.indexOf('zla_stanica')>=0 ? t('stationBadStation') : t('stationBadCode'), 'err');
+    stationSetMsg(stationErrMsg(e), 'err');
   }
   setTimeout(()=>{ stationBusy=false; stationSetMsg(stationFaceReady?t('stationReadyFace'):t('stationReady'), null); }, 3500);
 }
@@ -3567,16 +3610,31 @@ function myCard(sh, isLatest){
     body=`<div class="status fin">${t('doneLbl')} \u00b7 <b class="${fresh}">${durLong(h)}</b></div>${undoBtn}`;
   }
   const editBtn = (S.empOpravy==='upravit' && sh.arrival) ? `<button class="li-x" data-act="my-fix" data-id="${sh.id}">${t('fix')}</button>` : '';
+  const noteRow = `<div class="note-row">${sh.poznamka?`<span class="shift-note" data-test="my-note-text">📝 ${esc(sh.poznamka)}</span>`:''}
+    <button class="linkish" data-act="my-note" data-id="${sh.id}">${sh.poznamka?t('noteEdit'):t('noteAdd')}</button></div>`;
   return `<div class="card ${st}" data-test="my-card" data-state="${st||'planned'}">
     <div class="card-top"><div>
       <div class="name">${t('todayLbl')}</div>
       <div class="plan">${esc(planLabel(sh))}</div>
     </div>${editBtn}</div>
-    ${body}
+    ${body}${noteRow}
     ${brs(sh).length?breakList(sh,true):''}
   </div>`;
 }
 
+function myNoteModalBody(id){
+  const sh=S.shifts.find(x=>x.id===id); if(!sh) return '';
+  return `<div class="scrim" data-act="scrim"><div class="sheet">
+    <div class="sheet-head"><h3>${t('noteShiftTitle')}</h3>
+      <button class="sheet-x" data-act="close" aria-label="${t('cancel')}">✕</button></div>
+    <p class="help">${t('noteShiftHint')}</p>
+    <textarea id="my-note-text" rows="4" maxlength="500" style="width:100%">${esc(sh.poznamka||'')}</textarea>
+    <div class="sheet-act">
+      <button class="btn ghost" data-act="close">${t('cancel')}</button>
+      <button class="btn" data-act="my-note-save" data-id="${id}">${t('save')}</button>
+    </div>
+  </div></div>`;
+}
 function myFixModalBody(id){
   const sh=S.shifts.find(x=>x.id===id); if(!sh) return '';
   return `<div class="scrim" data-act="scrim"><div class="sheet">
@@ -3650,13 +3708,24 @@ function viewMine(){
   const today=all.filter(s=>s.date===todayISO())
     .sort((a,b)=>(a.plan_start||'').localeCompare(b.plan_start||''));
   let todayBlock;
+  /* aj ked si zamestnanec sam nepicha, poznamku k dnesnej zmene napisat moze */
+  const todayNotes = today.map(s=>`<div class="shift-row" style="grid-template-columns:1fr" data-test="today-row">
+      <div class="sr-state"><span class="mono">${esc(planLabel(s))}</span>${s.arrival?` <span class="dim">${hhmm(s.arrival)}–${s.departure?hhmm(s.departure):'…'}</span>`:''}</div>
+      <div class="note-row">${s.poznamka?`<span class="shift-note">📝 ${esc(s.poznamka)}</span>`:''}
+        <button class="linkish" data-act="my-note" data-id="${s.id}">${s.poznamka?t('noteEdit'):t('noteAdd')}</button></div>
+    </div>`).join('');
   if(S.punchMode==='stanica'){
-    todayBlock=`<p class="plainline quiet">${t('stationModeNote')}</p>`;
+    todayBlock=`<p class="plainline quiet">${t('stationModeNote')}</p>${todayNotes}`;
   }else if(S.punchMode!=='self'){
-    todayBlock=`<p class="plainline quiet">${t('readOnlyNote')}</p>`;
+    todayBlock=`<p class="plainline quiet">${t('readOnlyNote')}</p>${todayNotes}`;
   }else if(today.length){
     const maxArrival = today.reduce((m,s)=>(s.arrival&&(!m||s.arrival>m))?s.arrival:m, null);
-    todayBlock=`<div class="cards" style="margin-bottom:20px">${today.map(s=>myCard(s, !!s.arrival && s.arrival===maxArrival)).join('')}</div>`;
+    /* vsetky dnesne zmeny su ukoncene (napr. delena zmena, navrat po obede) -> moze zacat dalsiu */
+    const allDone = today.every(s=>s.arrival && s.departure);
+    const again = allDone ? `<div class="card" style="margin-bottom:20px" data-test="new-arrival">
+        <div class="card-top"><div><div class="name">${t('todayLbl')}</div><div class="plan">${t('unplanned')}</div></div></div>
+        <button class="punch-big" data-act="my-start">${t('arrive')}</button></div>` : '';
+    todayBlock=`<div class="cards" style="margin-bottom:20px">${today.map(s=>myCard(s, !!s.arrival && s.arrival===maxArrival)).join('')}</div>${again}`;
   }else{
     // zmenu naplanovanu nema, ale prisiel — nech si moze dat prichod
     todayBlock=`<div class="card" style="margin-bottom:20px">
@@ -3725,7 +3794,7 @@ function mineDayDetail(key){
     }
     return `<div class="shift-row" style="grid-template-columns:1fr">
       <div class="sr-state">${right}</div>
-    </div>${brs(s).length?breakList(s,true):''}`;
+    </div>${brs(s).length?breakList(s,true):''}${s.poznamka?`<div class="shift-note">📝 ${esc(s.poznamka)}</div>`:''}`;
   }).join('');
   return `<div class="panel" style="margin-top:14px">
     <div class="eyebrow" style="margin-bottom:10px">${head}</div>
@@ -4063,7 +4132,7 @@ document.addEventListener('keydown',ev=>{
 /* ============================================================
    EVENTS
    ============================================================ */
-const RO_ALLOWED = ['my-fix','pay-whop','manage-sub','forgot-send','reset-save','reset-cancel','resend-confirm','acc-delete-open','acc-delete-confirm','acc-email','acc-pass','ob-create','ob-join',
+const RO_ALLOWED = ['my-fix','my-note','pay-whop','manage-sub','forgot-send','reset-save','reset-cancel','resend-confirm','acc-delete-open','acc-delete-confirm','acc-email','acc-pass','ob-create','ob-join',
   'close','scrim','copy-iban','copy-invite','detail','install-app','lang',
   'ltab','month','pay-plan','pickday','plan-month','plan-pick','mine-month','mine-pick','show-pricing','signout','view',
   'signin-owner','signin-emp','signup-owner','do-join','demo',
@@ -4184,7 +4253,8 @@ document.addEventListener('click',async ev=>{
       try{
         await DB.deleteFirm(typed);
         closeModal();
-        try{ await DB.signOut(); }catch(e){}
+        /* ucet uz neexistuje — len zahodime lokalnu session (server by vratil 403) */
+        try{ if(LIVE&&sb) await sb.auth.signOut({scope:'local'}); }catch(e){}
         Object.assign(S,{role:null, me:null, employees:[], archivedEmployees:[], shifts:[], notes:[], payments:[],
           landing:true, loginTab:'owner', platneDo:null, userEmail:''});
         render(); toastLong(t('accDeleted'));
@@ -4296,6 +4366,7 @@ document.addEventListener('click',async ev=>{
       el.disabled=true;
       try{
         const sh=await DB.empStart(S.myCode, pos, S.qrScanned);
+        S.geoFresh=false;
         if(sh){ S.shifts.push(sh); S.justStamped=sh.id; }
         render(); S.justStamped=null;
       }catch(e){ el.disabled=false; toast(punchErr(e)); }
@@ -4319,6 +4390,18 @@ document.addEventListener('click',async ev=>{
       break;
     }
     case 'my-fix': openModal(myFixModalBody(el.dataset.id)); break;
+    case 'my-note': openModal(myNoteModalBody(el.dataset.id)); break;
+    case 'my-note-save': {
+      const id=el.dataset.id;
+      const txt=((document.getElementById('my-note-text')||{}).value||'').trim();
+      el.disabled=true;
+      try{
+        const r=await DB.empPoznamka(S.myCode, id, txt);
+        const sh=S.shifts.find(x=>x.id===id); if(sh) sh.poznamka=(r&&r.poznamka)||null;
+        closeModal(); toast(t('saved')); render();
+      }catch(e){ el.disabled=false; toastLong(punchErr(e)); }
+      break;
+    }
     case 'my-fix-save': {
       const id=el.dataset.id;
       const sh=S.shifts.find(x=>x.id===id); if(!sh) break;
@@ -4389,6 +4472,7 @@ document.addEventListener('click',async ev=>{
       }
       try{
         const upd=await DB.empPunch(S.myCode, id, map[a], pos, S.qrScanned);
+        S.geoFresh=false;
         /* Normalne pole s jednym riadkom (tato zmena); ked niekto zabudol
            vypnut prestavku dlhsie ako 90 min, pribudne aj druhy — nova,
            uz bezaica zmena — tu treba pridat, nie len zluzit. */
@@ -5076,6 +5160,8 @@ async function enterEmployee(code){
   S.geoLon=(me.geo_lon===null||me.geo_lon===undefined)?null:Number(me.geo_lon);
   S.geoMode=me.geo_mode==='polygon'?'polygon':'circle';
   S.geoPolygon=Array.isArray(me.geo_polygon)?me.geo_polygon:null;
+  S.empOpravy=me.emp_opravy||'vratit';
+  S.empOpravaMin=me.emp_oprava_min||10;
   S.role='employee'; S.loginErr='';
   try{ localStorage.setItem(EMP_CODE_KEY, code); }catch(e){}
   render(); ensureGeoPermission();

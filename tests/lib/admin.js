@@ -62,4 +62,20 @@ async function recoveryTokenHash(env, email) {
   return rows[0].h;
 }
 
-module.exports = { createUser, deleteUsersByPrefix, recoveryTokenHash, q };
+// Potvrdenie e-mailu po registracii bez posielania e-mailu (ako generateLink type=signup).
+async function confirmTokenHash(env, email) {
+  if (env.service) {
+    const r = await adminFetch(env, '/generate_link', { method: 'POST', body: JSON.stringify({ type: 'signup', email, password: 'x-nepouzite-' + Date.now() }) }).catch(() => null);
+    if (r) return r.hashed_token || (r.properties && r.properties.hashed_token);
+  }
+  const rows = await sql(env, `update auth.users set confirmation_token = encode(extensions.gen_random_bytes(28), 'hex'), confirmation_sent_at = now()
+    where email = lower(${q(email)}) returning confirmation_token as h`);
+  try {
+    await sql(env, `insert into auth.one_time_tokens (id, user_id, token_type, token_hash, relates_to, created_at, updated_at)
+      select gen_random_uuid(), id, 'confirmation_token', confirmation_token, email, now(), now() from auth.users where email = lower(${q(email)})
+      on conflict do nothing`);
+  } catch (e) { /* stara verzia GoTrue */ }
+  return rows.length ? rows[0].h : null;
+}
+
+module.exports = { createUser, deleteUsersByPrefix, recoveryTokenHash, confirmTokenHash, q };
