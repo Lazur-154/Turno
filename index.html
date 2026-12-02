@@ -669,7 +669,7 @@ function scanModeFromUrl(){
 /* Token stanice pouzity aj mimo dedikovanej ?stanica= adresy — ked
    majitel otvori skener priamo z Dnes/Nastaveni, pouzije sa jeho vlastny
    qr_token (uz je prihlaseny, netreba URL kolo). */
-function currentStationToken(){ return S.stationToken || S.qrToken; }
+function currentStationToken(){ return S.stationToken || S.stationTok; }
 function joinCodeFromUrl(){
   try{ return new URLSearchParams(location.search).get('join'); }catch(e){ return null; }
 }
@@ -756,6 +756,7 @@ const S = {
   geoLat:null, geoLon:null,
   geoPolygon:null,      // [{lat,lon}, ...] — vlastny tvar, aspon 3 body
   qrToken:null,         // tajny kod z QR plagatu (vlastnik ho vidi, zamestnanec skenuje)
+  stationTok:null,      // token skenovacej stanice (iny ako QR plagat — plagat visi verejne)
   qrScanned:null,       // token z adresy ?qr=... pri tomto otvoreni appky
   geoBusy:false,
   showQR:false,          // je rozbaleny plagat s QR kodom?
@@ -888,6 +889,7 @@ function applySettings(st){
   S.geoLon = (st.geo_lon===null||st.geo_lon===undefined) ? null : Number(st.geo_lon);
   S.geoPolygon = Array.isArray(st.geo_polygon) ? st.geo_polygon : null;
   S.qrToken = st.qr_token || null;
+  S.stationTok = st.station_token || null;
 }
 function subState(){
   const dl = subDaysLeft();
@@ -1312,12 +1314,12 @@ const DB = {
   },
   /* --- nastavenie, kto zapisuje prichody a pozyvaci kod pre novych ludi --- */
   async loadSettings(){
-    if(!LIVE) return {punch_mode: MEM.settings.punch_mode, invite_code: MEM.settings.invite_code, people_limit: MEM.settings.people_limit, platne_do: null, typ_predplatneho: 'mesacne', geo_on:false, geo_radius:100, qr_token:'DEMO'};
-    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token').maybeSingle());
+    if(!LIVE) return {punch_mode: MEM.settings.punch_mode, invite_code: MEM.settings.invite_code, people_limit: MEM.settings.people_limit, platne_do: null, typ_predplatneho: 'mesacne', geo_on:false, geo_radius:100, qr_token:'DEMO', station_token:'DEMO'};
+    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token').maybeSingle());
     if(!data){
       // prvy start: zaloz riadok s predvolenym nastavenim (pozyvaci kod si databaza vygeneruje sama)
       const payload = S.ownerId ? {owner_id:S.ownerId, punch_mode:'owner'} : {punch_mode:'owner'};
-      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token').single());
+      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token').single());
       return ins||{punch_mode:'owner', people_limit:3};
     }
     return data;
@@ -1373,7 +1375,7 @@ const DB = {
      Klient tomu neveri — rozhoduje databaza. */
   /* Zamestnanec prisel bez naplanovanej zmeny. Zmenu zalozi databaza,
      ktora zaroven overi, ze to vlastnik povolil. */
-  async empStart(code){
+  async empStart(code, pos, qr){
     if(!LIVE){
       if(MEM.settings.punch_mode!=='self') throw new Error('not allowed');
       const me=MEM.employees.find(e=>String(e.access_code)===code);
@@ -1385,8 +1387,12 @@ const DB = {
                 departure:null,breaks:[]};
       MEM.shifts.push(sh); return sh;
     }
-    const data = await sbop(()=>sb.rpc('emp_start',{p_code:code}));
-    return (data&&data[0])||null;
+    /* emp_start_geo overi polohu / QR z plagatu rovnako ako emp_punch_geo —
+       predtym sa prichodom bez planu dalo GPS kontrole vyhnut. */
+    const data = await sbop(()=>sb.rpc('emp_start_geo',{p_code:code,
+      p_lat:(pos&&pos.lat)??null, p_lon:(pos&&pos.lon)??null,
+      p_acc:(pos&&pos.acc)??null, p_qr:qr||null}));
+    return (Array.isArray(data)?data[0]:data)||null;
   },
 
   /* Vracia POLE 1-2 zmien: normalne len tu, ktorej sa akcia tykala; ale ak
@@ -2881,7 +2887,7 @@ function drawQR(){
 }
 /* ---------- vlastnik: skener v prevadzke (tablet/mobil/hocico s kamerou) ---------- */
 function stationPanel(){
-  const url = S.qrToken ? `${location.origin}${location.pathname}?stanica=${encodeURIComponent(S.qrToken)}` : '';
+  const url = S.stationTok ? `${location.origin}${location.pathname}?stanica=${encodeURIComponent(S.stationTok)}` : '';
   return `<div class="panel" style="margin-bottom:18px">
     <div class="eyebrow" style="margin-bottom:10px">${t('stationTitle')}</div>
     <p class="help" style="margin:0 0 12px">${t('stationHint')}</p>
@@ -3756,11 +3762,25 @@ document.addEventListener('click',async ev=>{
     /* Zamestnanec si zapisuje sam. Vzdy cez DB.empPunch — o tom,
        ci to smie, rozhoduje databaza, nie tento kod. */
     case 'my-start': {
+      if(el.disabled) break;
+      let pos=null;
+      if(S.geoOn && !S.qrScanned){
+        el.disabled=true; toast(t('geoLocating'));
+        pos=await getPos();
+        el.disabled=false;
+        if(!pos){
+          await refreshGeoPermState();
+          if(S.geoPermState==='denied') toastLong(t('geoDeniedHelp'));
+          else toast(t('geoNoFix'));
+          break;
+        }
+      }
+      el.disabled=true;
       try{
-        const sh=await DB.empStart(S.myCode);
+        const sh=await DB.empStart(S.myCode, pos, S.qrScanned);
         if(sh){ S.shifts.push(sh); S.justStamped=sh.id; }
         render(); S.justStamped=null;
-      }catch(e){ toast(t('readOnlyNote')); }
+      }catch(e){ el.disabled=false; toast(punchErr(e)); }
       break;
     }
     /* Omylom ukoncena zmena — zamestnanec si ju moze sam vratit, ak je to

@@ -1,0 +1,8 @@
+node_modules/
+tests/.env
+tests/accounts.json
+tests/output/
+test-results/
+playwright-report/
+.env
+.env.*
