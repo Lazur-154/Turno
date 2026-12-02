@@ -70,7 +70,8 @@ Migrácie sú v `supabase/migrations/` a sú overené v `turno-test`. Na produkc
 1. ~~`20261202000000_baseline.sql`~~ – **NESPÚŠŤAŤ** (to je kópia toho, čo na produkcii už je)
 2. `20261202010000_bezpecnost.sql`
 3. `20261202020000_ucty.sql`
-4. ďalšie súbory podľa dátumu v názve (pribudnú v ďalších fázach – pozri koniec tohto dokumentu)
+4. `20261202030000_platby_whop.sql`
+5. ďalšie súbory podľa dátumu v názve (pribudnú v ďalších fázach – pozri koniec tohto dokumentu)
 
 Každý súbor je samostatná transakcia – ak niečo zlyhá, nič sa nezmení a pošli mi chybu.
 
@@ -84,3 +85,60 @@ Appka je na vetve `dokoncenie-turno`. Keď budeš chcieť ísť naostro: na GitH
 
 Z bezpečnostných dôvodov má stanica nový, tajný odkaz (iný ako QR plagát na stene). Na zariadení, ktoré slúži ako stanica:
 **Nastavenia → Skenovacia stanica → Otvoriť stanicu** a odkaz si ulož/pripni nanovo. Starý odkaz `?stanica=…` prestane fungovať. QR plagát na stene ostáva platný.
+
+## 8. Whop – platby (najprv sandbox, potom naostro)
+
+Kód je hotový tak, že prepnutie test → ostré = **len zmena premenných** a ID plánov. Postup:
+
+### 8a. Sandbox (test, žiadne skutočné peniaze)
+1. Zaregistruj sa na **https://sandbox.whop.com** (samostatný účet, nič nezdieľa s ostrým Whop).
+2. Vytvor firmu (business) a v nej **produkt** „Turno predplatné“.
+3. V produkte vytvor **plány** (Pricing / Plans) – typ *Renewing (subscription)*, mena EUR:
+   - mesačné: 4, 5, 10, 20, 50, 100 a „bez limitu“ ľudí – ceny ako v tabuľke nižšie,
+   - ročné: to isté s obdobím 1 rok.
+   (Stačí aj len tie, ktoré chceš predávať – plán bez `whop_plan_id` appka neponúkne na online platbu, len prevodom.)
+4. Každý plán má ID `plan_…` – skopíruj ho.
+5. **Developer → API keys** (https://sandbox.whop.com/dashboard/developer) → vytvor API kľúč (oprávnenie *checkout_configuration:create*). Skopíruj ho.
+6. **Developer → Webhooks → Create webhook**:
+   - URL: `https://zysikjokuoknmnmrpciz.supabase.co/functions/v1/whop-webhook` (test) – neskôr `https://ezdphdwdqyhcgwfoiivj.supabase.co/functions/v1/whop-webhook` (ostré)
+   - API verzia: **v1**
+   - udalosti: `payment.succeeded`, `payment.failed`, `membership.activated`, `membership.updated`
+   - Ulož a skopíruj **Webhook secret** (`ws_…`) – zobrazí sa len raz.
+7. Supabase (najprv **turno-test**) → **Edge Functions → Secrets** → *Add new secret*:
+   | Názov | Hodnota |
+   |---|---|
+   | `WHOP_API_KEY` | API kľúč z bodu 5 |
+   | `WHOP_API_BASE` | `https://sandbox-api.whop.com/api/v1` |
+   | `WHOP_WEBHOOK_SECRET` | `ws_…` z bodu 6 |
+   | `WHOP_COMPANY_ID` | `biz_…` (ID tvojej firmy vo Whop, voliteľné) |
+   | `APP_URL` | `https://turno.sk/` (pri teste lokálne `http://127.0.0.1:4173/`) |
+8. Supabase → **SQL Editor** – priraď plány (príklad pre 10 ľudí):
+   ```sql
+   update public.plany set whop_plan_id = 'plan_XXXXXXXX' where kluc = 't10_m';
+   update public.plany set whop_plan_id = 'plan_YYYYYYYY' where kluc = 't10_r';
+   ```
+   Kľúče: `t4_m t4_r t5_m t5_r t10_m t10_r t20_m t20_r t50_m t50_r t100_m t100_r t999_m t999_r` (`_m` mesačne, `_r` ročne).
+9. Skús platbu testovacou kartou **4242 4242 4242 4242** (ľubovoľný budúci dátum, CVC 123). Zamietnutie: **4000 0000 0000 0002**.
+   V appke: Nastavenia → Spravovať predplatné → Zaplatiť. Po návrate sa má predĺžiť „Predplatné platí do“ a v histórii pribudne „Platba prijatá“.
+
+### 8b. Naostro
+1. Na **https://whop.com** zopakuj body 2–6 (ostrý účet, ostré plány, ostrý API kľúč, webhook na produkčnú URL).
+2. V produkčnom Supabase nastav tie isté Secrets, ale `WHOP_API_BASE` = `https://api.whop.com/api/v1`.
+3. V produkčnom SQL Editore nastav ostré `whop_plan_id` (bod 8).
+4. Edge funkcie `whop-webhook` (s *Verify JWT* **vypnutým**) a `whop-checkout` (Verify JWT zapnuté) treba nasadiť na produkciu – kód je v `supabase/functions/`. **Povedz mi a nasadím ich za teba** (Supabase konektor), alebo cez Supabase CLI: `supabase functions deploy whop-webhook --no-verify-jwt` a `supabase functions deploy whop-checkout`.
+
+### Ceny
+Menia sa v tabuľke `plany` (nie v kóde): `update public.plany set cena = 15 where kluc = 't10_m';` – a rovnakú cenu nastav aj na pláne vo Whop (Whop účtuje podľa svojho plánu, tabuľka slúži na zobrazenie a priradenie limitu ľudí).
+
+| kluc | ľudí | obdobie | cena € |
+|---|---|---|---|
+| t4_m / t4_r | 4 | mesiac / rok | 1 / 10 |
+| t5_m / t5_r | 5 | | 6 / 60 |
+| t10_m / t10_r | 10 | | 12 / 120 |
+| t20_m / t20_r | 20 | | 22 / 220 |
+| t50_m / t50_r | 50 | | 40 / 400 |
+| t100_m / t100_r | 100 | | 70 / 700 |
+| t999_m / t999_r | bez limitu | | 120 / 1200 |
+
+### Upratanie po Stripe
+Supabase produkcia → **Edge Functions**: funkcie `stripe-webhook`, `stripe-checkout`, `stripe-portal` appka už nepoužíva – môžeš ich zmazať (⋯ → *Delete*). Stĺpce `stripe_*` v tabuľke `settings` som nechal (sú prázdne, mazanie stĺpcov v produkcii by bolo zbytočné riziko).

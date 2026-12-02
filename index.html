@@ -575,10 +575,10 @@ const CONFIG = {
 };
 
 /* ---------------- cennik (plany podla poctu ludi) ----------------
-   Platby idu cez Stripe Checkout (funkcia stripe-checkout) — key musi
-   presne sedieť s TIERS v Supabase Edge Function, inak backend odmietne
-   platbu ako "invalid tier". Free plán (key:null) sa nedá kúpiť, len naň
-   spadneš, keď zrušíš predplatné. */
+   Skutocne ceny a Whop plany su v Supabase v tabulke `plany` (meni sa tam,
+   nie v kode) — appka ich pri starte nacita a tento zoznam nimi prepise
+   (applyPlany). Hodnoty nizsie su len zaloha, keby sa tabulka nenacitala.
+   Free plán (key:null) sa nedá kúpiť, len naň spadneš, keď predplatné skončí. */
 const PLAN_TIERS = [
   {key:null,  upTo:3,   price:0},
   {key:'t4',  upTo:4,   price:1},
@@ -589,7 +589,8 @@ const PLAN_TIERS = [
   {key:'t100',upTo:100, price:70},
   {key:'t999',upTo:Infinity, price:120}
 ];
-/* Manualne predplatne — bankovy prevod. Rocne = 10x mesacne (2 mesiace zadarmo). */
+/* Zalozny sposob platby — bankovy prevod (skryty pod "Iny sposob platby").
+   Rocne = 10x mesacne (2 mesiace zadarmo), ak tabulka plany nehovori inak. */
 const PAY_RECIPIENT = 'Filip Lazúr';
 const PAY_IBAN = 'SK31 1100 0000 0029 3681 6081';
 const YEAR_MONTHS = 10;
@@ -687,15 +688,16 @@ function clearJoinFromUrl(){
     history.replaceState(null,'',u);
   }catch(e){}
 }
-/* Po platbe Stripe presmeruje spat na ?checkout=success alebo ?checkout=cancel
-   (viz success_url/cancel_url v Edge Function stripe-checkout). */
-function checkoutStatusFromUrl(){
-  try{ return new URLSearchParams(location.search).get('checkout'); }catch(e){ return null; }
+/* Po zaplateni Whop presmeruje spat na ?platba=ok (redirect_url v Edge Function
+   whop-checkout). Predplatne vsak predlzuje az webhook — ten moze dobehnut
+   o par sekund neskor, preto po navrate chvilu cakame na zmenu platne_do. */
+function paymentReturnFromUrl(){
+  try{ return new URLSearchParams(location.search).get('platba'); }catch(e){ return null; }
 }
-function clearCheckoutFromUrl(){
+function clearPaymentReturnFromUrl(){
   try{
     const u=new URL(location.href);
-    u.searchParams.delete('checkout');
+    ['platba','payment','status'].forEach(k=>u.searchParams.delete(k));
     history.replaceState(null,'',u);
   }catch(e){}
 }
@@ -771,7 +773,12 @@ const S = {
   installPrompt:null,   // zachyteny beforeinstallprompt event (Android/desktop Chrome)
   installHint:false,    // zobrazit navod na instalaciu (iOS / prehliadace bez natívneho promptu)
   peopleLimit:3,        // kolko zamestnancov moze mat na svojom pláne (Free = 3)
-  billingBusy:false,    // prebieha presmerovanie na Stripe (checkout/portal) — zabranuje dvojkliku
+  payBusy:false,        // prebieha presmerovanie na Whop checkout — zabranuje dvojkliku
+  plany:[],             // plany z tabulky plany (ceny + Whop plan_id)
+  predplatneStav:null,  // aktivne | zrusene | neuspesna_platba | vyprsane | null
+  predplatnePlan:null,  // kluc planu, napr. 't10_m'
+  manageUrl:null,       // odkaz na spravu / zrusenie predplatneho vo Whop
+  platby:null,          // historia platieb (nacita sa az pri otvoreni)
   platneDo:null,        // datum, do ktoreho je predplatne zaplatene (YYYY-MM-DD); null = bez obmedzenia
   typPredplatneho:'mesacne', // 'mesacne' | 'rocne' — co ma clovek nastavene v DB
   payPlan:null,         // co si prave prezera v platobnom paneli (null = podla DB)
@@ -928,6 +935,9 @@ function applySettings(st){
   S.geoPolygon = Array.isArray(st.geo_polygon) ? st.geo_polygon : null;
   S.qrToken = st.qr_token || null;
   S.stationTok = st.station_token || null;
+  S.predplatneStav = st.predplatne_stav || null;
+  S.predplatnePlan = st.predplatne_plan || null;
+  S.manageUrl = st.whop_manage_url || null;
 }
 function subState(){
   const dl = subDaysLeft();
@@ -945,8 +955,29 @@ function tierLabel(tier, i){
 /* Cena planu pre zvoleny sposob platby. Rocne = 10x mesacne. */
 function tierPrice(tier, plan){
   if(!tier || typeof tier.price!=='number') return null;
-  return plan==='rocne' ? tier.price*YEAR_MONTHS : tier.price;
+  if(plan==='rocne') return typeof tier.priceY==='number' ? tier.priceY : tier.price*YEAR_MONTHS;
+  return tier.price;
 }
+/* Plany z DB -> PLAN_TIERS (rovnaky tvar, aby zvysok appky nemusel nic vediet).
+   Kazdy tier ma kluc pre mesacne aj rocne obdobie a priznak, ci sa da zaplatit cez Whop. */
+function applyPlany(rows){
+  if(!Array.isArray(rows) || !rows.length) return;
+  S.plany = rows;
+  const by = {};
+  rows.forEach(r=>{
+    const k = r.do_ludi;
+    by[k] = by[k] || {key:'t'+(k>=9999?'999':k), upTo: k>=9999?Infinity:k};
+    if(r.obdobie==='rocne'){ by[k].priceY=+r.cena; by[k].klucR=r.kluc; by[k].payR=!!r.whop_plan_id; }
+    else { by[k].price=+r.cena; by[k].klucM=r.kluc; by[k].payM=!!r.whop_plan_id; }
+  });
+  const list = Object.keys(by).map(Number).sort((a,b)=>a-b).map(k=>by[k]).filter(x=>typeof x.price==='number');
+  if(!list.length) return;
+  PLAN_TIERS.splice(0, PLAN_TIERS.length, {key:null, upTo:3, price:0}, ...list);
+}
+/* Da sa tento tier v tomto obdobi zaplatit online (Whop)? */
+function tierKluc(tier, plan){ return tier ? (plan==='rocne' ? tier.klucR : tier.klucM) : null; }
+function tierPayable(tier, plan){ return !!(tier && (plan==='rocne' ? tier.payR : tier.payM)); }
+function anyPayable(){ return PLAN_TIERS.some(x=>x.payM||x.payR); }
 function tierPriceLabel(tier, plan){
   const c = tierPrice(tier, plan);
   if(c===null) return t('planCustomShort');
@@ -1231,6 +1262,21 @@ const DB = {
     const {error} = await sb.auth.resend({type:'signup', email, options:{emailRedirectTo: appBase()+'?lang='+S.lang}});
     if(error) throw error;
   },
+  async loadPlany(){
+    if(!LIVE) return [];
+    return await sbop(()=>sb.from('plany').select('kluc,do_ludi,obdobie,cena,mena,whop_plan_id').order('poradie')) || [];
+  },
+  async loadPlatby(){
+    if(!LIVE) return [];
+    return await sbop(()=>sb.from('platby').select('id,event,suma,mena,plan_kluc,predlzene_do,cas').order('cas',{ascending:false}).limit(30)) || [];
+  },
+  /* Odkaz na Whop checkout pre zvoleny plan (vytvori Edge Function whop-checkout). */
+  async whopCheckout(planKluc){
+    const {data,error} = await sb.functions.invoke('whop-checkout',{body:{plan_kluc:planKluc}});
+    if(error) throw error;
+    if(!data || !data.url) throw new Error('no_url');
+    return data.url;
+  },
   async deleteFirm(confirmEmail){
     await sbop(()=>sb.rpc('zmaz_moju_firmu',{p_potvrdenie:confirmEmail}));
   },
@@ -1385,12 +1431,12 @@ const DB = {
   /* --- nastavenie, kto zapisuje prichody a pozyvaci kod pre novych ludi --- */
   async loadSettings(create=true){
     if(!LIVE) return {punch_mode: MEM.settings.punch_mode, invite_code: MEM.settings.invite_code, people_limit: MEM.settings.people_limit, platne_do: null, typ_predplatneho: 'mesacne', geo_on:false, geo_radius:100, qr_token:'DEMO', station_token:'DEMO'};
-    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token').maybeSingle());
+    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url').maybeSingle());
     if(!data){
       if(!create) return null;
       // prvy start: zaloz riadok s predvolenym nastavenim (pozyvaci kod si databaza vygeneruje sama)
       const payload = S.ownerId ? {owner_id:S.ownerId, punch_mode:'owner'} : {punch_mode:'owner'};
-      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token').single());
+      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url').single());
       return ins||{punch_mode:'owner', people_limit:3};
     }
     return data;
@@ -2518,68 +2564,30 @@ function planPanel(){
     </div>
     ${atLimit?`<p class="help" style="margin:10px 0 0;color:var(--accent)">${t('limitWarn')}</p>`:''}
     ${subLine}
+    ${S.predplatneStav&&S.predplatneStav!=='aktivne'?`<p class="help" style="margin:6px 0 0;color:var(--accent)">${esc(subStavLabel())}</p>`:''}
   </div>`+(warn?payBlock():'');
 }
 function pricingModalBody(reached){
-  const n=S.employees.length, lim=S.peopleLimit||3;
   const plan = S.payPlan || S.typPredplatneho || 'mesacne';
+  const lim=S.peopleLimit||3;
   const curTier=PLAN_TIERS.find(t2=>lim<=t2.upTo)||PLAN_TIERS[PLAN_TIERS.length-1];
-  /* Checkout vytvara VZDY novu Stripe subscription. Ked uz clovek plati,
-     ponuknut mu znova "Vybrať plán" na inom riadku by mu založilo druhé,
-     súbežné predplatné (dvojité platenie) — namiesto zmeny plánu.
-     Kym Stripe portál nema nastavene prepinanie planov (na to treba
-     v Stripe Dashboard ulozene Price objekty, ktore zatial nepouzivame),
-     zmenu plánu u existujúceho predplatiteľa rieši majiteľ appky ručne. */
-  const alreadyPaying = !!curTier.key;
   const rows = PLAN_TIERS.map((tier,i)=>{
-    let label;
-    if(tier.upTo===Infinity){
-      const prevMax = PLAN_TIERS[i-1] ? PLAN_TIERS[i-1].upTo : 0;
-      label = t('planOver')+' '+prevMax+' '+t('peopleUsageLbl');
-    } else {
-      label = t('planUpTo')+' '+tier.upTo+' '+t('peopleUsageLbl');
-    }
-    const price = tierPriceLabel(tier, plan);
     const isCurrent = tier.key===curTier.key;
-    let action;
-    if(isCurrent){
-      action = `<span class="badge">${t('currentPlanLbl')}</span>`;
-    } else {
-      /* Plany sa nevyberaju v appke — predplatne riesi prevodom na ucet. */
-      action = '';
-    }
-    return `<div class="plan-tier-row"><span class="plan-tier-lbl"><span>${esc(label)}</span><b>${esc(price)}</b></span>${action}</div>`;
+    return `<div class="plan-tier-row"><span class="plan-tier-lbl"><span>${esc(tierLabel(tier,i))}</span><b>${esc(tierPriceLabel(tier, plan))}</b></span>${isCurrent?`<span class="badge">${t('currentPlanLbl')}</span>`:''}</div>`;
   }).join('');
-  const subject=encodeURIComponent(t('upgradeMailSubject'));
-  const body=encodeURIComponent(t('upgradeMailBody'));
-  const kontakt = waLink(t('upgradeMailSubject')+' \u2014 '+t('upgradeMailBody'));
   return `<div class="scrim" data-act="scrim"><div class="sheet">
     <div class="sheet-head"><h3>${t('pricingTitle')}</h3>
       <button class="sheet-x" data-act="close" aria-label="${t('cancel')}">✕</button></div>
     ${reached?`<p class="help" style="margin:0 0 12px">${t('limitReachedBody')}</p>`:''}
-    <div class="presets" style="grid-template-columns:1fr 1fr;margin-bottom:6px">
-      <button data-act="pay-plan" data-v="mesacne" aria-pressed="${plan!=='rocne'}">${t('payMonthly')}</button>
-      <button data-act="pay-plan" data-v="rocne" aria-pressed="${plan==='rocne'}">${t('payYearly')}<span class="pill">${t('recommended')}</span></button>
-    </div>
-    ${plan==='rocne'?`<p class="help" style="margin:0 0 10px;color:var(--accent)">${t('yearlyBonus')}</p>`:''}
-    <div class="plan-tier-list">${rows}</div>
-    ${alreadyPaying
-      ?`<p class="help" style="margin:12px 0 0">${t('pricingContact')}</p>
-        <div class="sheet-act">
-          <button class="btn" data-act="manage-sub">${t('manageSubBtn')}</button>
-          <a class="btn ghost" href="${kontakt}" target="_blank" rel="noopener">💬 ${t('contactCta')}</a>
-        </div>`
-      :`<p class="help" style="margin:12px 0 0">${t('pricingContact')}</p>
-        <div class="sheet-act">
-          <a class="btn ghost" href="${kontakt}" target="_blank" rel="noopener">💬 ${t('contactCta')}</a>
-          <button class="btn ghost" data-act="close">${t('cancel')}</button>
-        </div>`}
+    <div class="plan-tier-list" style="margin-bottom:16px">${rows}</div>
+    ${payBlock()}
+    <div class="sheet-act"><button class="btn ghost" data-act="close">${t('close')||t('cancel')}</button></div>
   </div></div>`;
 }
 function openPricingModal(reached){ openModal(pricingModalBody(!!reached)); }
 /* ---------- Spravovat predplatne ----------
-   Zamerne NEVEDIE na Stripe. Ukaze len dokedy predplatne plati, kolko dni
-   zostava, na aky ucet a kolko poslat — mesacne aj rocne. */
+   Dokedy plati, stav (aktivne / zrusene / neuspesna platba), odkaz na spravu
+   vo Whop, platba a historia platieb. */
 function subModalBody(){
   const dl = subDaysLeft(), st = subState();
   let leftTxt;
@@ -2595,20 +2603,49 @@ function subModalBody(){
       <span>${t('subLeftLbl')}</span><b${st==='ok'?'':' style="color:var(--accent)"'}>${esc(leftTxt)}</b>
       <span>${t('subTypeLbl')}</span><b>${S.typPredplatneho==='rocne'?t('payYearly'):t('payMonthly')}</b>
       <span>${t('peopleUsageLbl')}</span><b>${S.employees.length} / ${S.peopleLimit||3}</b>
+      <span>${t('subStavLbl')}</span><b data-test="sub-stav">${esc(subStavLabel())}</b>
     </div>
+    ${S.manageUrl?`<p style="margin:0 0 14px"><a class="btn ghost" href="${esc(S.manageUrl)}" target="_blank" rel="noopener">${t('subManageWhop')}</a></p>`
+      :(S.predplatneStav?`<p class="help" style="margin:0 0 14px">${t('subManageHint')}</p>`:'')}
     ${payBlock()}
+    <div class="eyebrow" style="margin:18px 0 8px">${t('payHistoryTitle2')}</div>
+    ${platbyHistory()}
     <div class="sheet-act"><button class="btn ghost" data-act="close">${t('close')||t('cancel')}</button></div>
   </div></div>`;
 }
-function openSubModal(){ S.subModal=true; openModal(subModalBody()); }
+function openSubModal(){
+  S.subModal=true; openModal(subModalBody());
+  if(LIVE && S.platby===null){
+    DB.loadPlatby().then(r=>{ S.platby=r||[]; if(S.subModal) openModal(subModalBody()); })
+      .catch(()=>{ S.platby=[]; if(S.subModal) openModal(subModalBody()); });
+  }
+}
+function subStavLabel(){
+  const m={aktivne:'subStavActive', zrusene:'subStavCanceled', neuspesna_platba:'subStavFailed', vyprsane:'subStavExpired'};
+  if(S.predplatneStav && m[S.predplatneStav]) return t(m[S.predplatneStav]);
+  if(!S.platneDo) return t('planFreeShort');
+  return subState()==='ok' ? t('subStavActive') : t('subStavExpired');
+}
+function eventLabel(ev){
+  const m={'payment.succeeded':'evPaid','payment.failed':'evFailed','membership.activated':'evActivated','membership.updated':'evUpdated'};
+  return m[ev] ? t(m[ev]) : ev;
+}
+function platbyHistory(){
+  if(!LIVE) return '';
+  if(S.platby===null) return `<div class="spinner" style="margin:14px auto"></div>`;
+  if(!S.platby.length) return `<p class="help" style="margin:0" data-test="platby-empty">${t('payHistoryNone')}</p>`;
+  return `<div class="pay-hist" data-test="platby-list">${S.platby.map(p=>`<div class="pay-hist-row">
+      <div><div class="pay-hist-days">${esc(eventLabel(p.event))}</div>
+        <div class="pay-hist-when">${esc(fmtDay(p.cas))} · ${hhmm(p.cas)}${p.predlzene_do?' · '+t('subUntil')+' '+esc(fmtDay(p.predlzene_do)):''}</div></div>
+      <div class="pay-hist-right"><span class="mono">${p.suma!=null?esc(num(+p.suma,2)+' '+(p.mena||'')):'\u2013'}</span></div>
+    </div>`).join('')}</div>`;
+}
 /* Data pre admin obrazovku tahame az ked na nu clovek klikne. */
 async function loadAdmin(){
   try{ S.adminRows = await DB.adminPrehlad(); }
   catch(err){ S.adminRows = []; dbErr(err); }
   if(S.view==='admin') render();
 }
-/* Stripe (checkout + billing portal) je odpojeny — predplatne sa plati
-   prevodom na ucet a datum posuva majitel appky rucne. */
 /* ---------- POZNÁMKY (naklady na objednavky, ulohy s cenou a pod.) ---------- */
 function viewNotes(){
   const rows=S.notes||[];
@@ -2851,27 +2888,19 @@ function viewSettings(){
 function payBlock(){
   const plan = S.payPlan || S.typPredplatneho || 'mesacne';
   const mojLimit = S.peopleLimit||3;
-  const zvoleny = (S.payTier===null || S.payTier===undefined) ? mojLimit : S.payTier;
+  /* predvolene ponukneme aspon tolko ludi, kolko ma firma teraz (min. najmensi platany plan) */
+  const minPaid = (PLAN_TIERS.find(x=>x.key)||{}).upTo||4;
+  const zvoleny = (S.payTier===null || S.payTier===undefined) ? Math.max(mojLimit, S.employees.length, minPaid) : S.payTier;
   const tier = tierByLimit(zvoleny);
-  const mojTier = tierByLimit(mojLimit);
-  const inyPlan = tier !== mojTier;
   const note = S.inviteCode || '';
   const amountLbl = tierPriceLabel(tier, plan);
-  const planOptions = PLAN_TIERS.map((x,i)=>{
+  const planOptions = PLAN_TIERS.filter(x=>x.key).map((x)=>{
+    const i = PLAN_TIERS.indexOf(x);
     const v = (x.upTo===Infinity) ? 9999 : x.upTo;
     return `<option value="${v}" ${x===tier?'selected':''}>${esc(tierLabel(x,i))} \u2014 ${esc(tierPriceLabel(x,plan))}</option>`;
   }).join('');
-  return `<div class="panel" style="margin-bottom:18px">
-    <div class="eyebrow" style="margin-bottom:10px">${t('payHow')}</div>
-    <div class="presets" style="grid-template-columns:1fr 1fr;margin-bottom:12px">
-      <button data-act="pay-plan" data-v="mesacne" aria-pressed="${plan!=='rocne'}">${t('payMonthly')}</button>
-      <button data-act="pay-plan" data-v="rocne" aria-pressed="${plan==='rocne'}">${t('payYearly')}<span class="pill">${t('recommended')}</span></button>
-    </div>
-    ${plan==='rocne'?`<p class="help" style="margin:0 0 12px;color:var(--accent)">${t('yearlyBonus')}</p>`:''}
-    <select class="langsel" data-act="pay-tier" aria-label="${t('yourPlan')}"
-      style="width:100%;margin-bottom:12px">${planOptions}</select>
-    ${inyPlan?`<p class="help" style="margin:0 0 12px;color:var(--accent)">${t('payOtherPlan')}</p>`:''}
-    <div class="paygrid">
+  const online = tierPayable(tier, plan);
+  const manual = `<div class="paygrid">
       <span>${t('payRecipient')}</span><b>${esc(PAY_RECIPIENT)}</b>
       <span>${t('payIban')}</span><b>${esc(PAY_IBAN)}</b>
       <span>${t('payAmount')}</span><b>${esc(amountLbl)}</b>
@@ -2881,7 +2910,22 @@ function payBlock(){
       <button class="btn ghost" data-act="copy-iban">${t('copyIban')}</button>
       <a class="btn ghost" href="${waLink(t('payPaidWaMsg').replace('{kod}', note||'\u2013').replace('{suma}', amountLbl))}" target="_blank" rel="noopener">💬 ${t('payPaidBtn')}</a>
     </div>
-    <p class="help" style="margin:12px 0 0">${plan==='rocne'?t('payHintYearly'):t('payHintMonthly')}</p>
+    <p class="help" style="margin:12px 0 0">${plan==='rocne'?t('payHintYearly'):t('payHintMonthly')}</p>`;
+  return `<div class="panel pay-card" style="margin-bottom:18px" data-test="pay-card">
+    <div class="eyebrow" style="margin-bottom:10px">${t('payHow')}</div>
+    <div class="presets" style="grid-template-columns:1fr 1fr;margin-bottom:12px">
+      <button data-act="pay-plan" data-v="mesacne" aria-pressed="${plan!=='rocne'}">${t('payMonthly')}</button>
+      <button data-act="pay-plan" data-v="rocne" aria-pressed="${plan==='rocne'}">${t('payYearly')}<span class="pill">${t('recommended')}</span></button>
+    </div>
+    ${plan==='rocne'?`<p class="help" style="margin:0 0 12px;color:var(--accent)">${t('yearlyBonus')}</p>`:''}
+    <label for="pay-tier-sel">${t('payPeopleLbl')}</label>
+    <select id="pay-tier-sel" class="langsel" data-act="pay-tier" aria-label="${t('yourPlan')}"
+      style="width:100%;margin-bottom:14px">${planOptions}</select>
+    ${online
+      ? `<button class="btn" style="width:100%;padding:16px;font-size:16px" data-act="pay-whop" data-kluc="${esc(tierKluc(tier,plan))}"${S.payBusy?' disabled':''}>${t('payNowBtn').replace('{suma}', esc(amountLbl))}</button>
+         <p class="help" style="margin:8px 0 0">${t('payWhopHint')}</p>
+         <details class="acc-det" style="margin-top:12px"><summary>${t('payOtherMethod')}</summary><div style="margin-top:10px">${manual}</div></details>`
+      : `<details class="acc-det" open><summary>${t('payOtherMethod')}</summary><div style="margin-top:10px">${manual}</div></details>`}
   </div>`;
 }
 /* ---------- ADMIN: prehlad predplatnych vsetkych firiem ----------
@@ -2942,7 +2986,7 @@ function subBanner(st){
       : t('graceEmpBody');
   } else {
     title = t('lockedTitle');
-    body = owner ? t('roBody') : t('roEmpBody');
+    body = owner ? t('roBody') : t('lockedEmpMsg');
   }
   return `<div class="subwarn ${st==='locked'?'locked':''}">
     <div class="subwarn-t">${st==='locked'?'\uD83D\uDD12':'\u26A0'} ${esc(title)}</div>
@@ -3869,7 +3913,7 @@ document.addEventListener('keydown',ev=>{
 /* ============================================================
    EVENTS
    ============================================================ */
-const RO_ALLOWED = ['forgot-send','reset-save','reset-cancel','resend-confirm','acc-delete-open','acc-delete-confirm','acc-email','acc-pass','ob-create','ob-join',
+const RO_ALLOWED = ['pay-whop','manage-sub','forgot-send','reset-save','reset-cancel','resend-confirm','acc-delete-open','acc-delete-confirm','acc-email','acc-pass','ob-create','ob-join',
   'close','scrim','copy-iban','copy-invite','detail','install-app','lang',
   'ltab','month','pay-plan','pickday','plan-month','plan-pick','mine-month','mine-pick','show-pricing','signout','view',
   'signin-owner','signin-emp','signup-owner','do-join','demo',
@@ -4427,6 +4471,21 @@ document.addEventListener('click',async ev=>{
       S.adminBusy=false; S.adminRows=null; render(); loadAdmin();
       break;
     }
+    case 'pay-whop': {
+      const kluc=el.dataset.kluc;
+      if(!kluc || S.payBusy) break;
+      if(!LIVE){ toast(t('demoNote')); break; }
+      S.payBusy=true; el.disabled=true; el.textContent=t('payRedirecting');
+      try{
+        const url=await DB.whopCheckout(kluc);
+        location.href=url;
+      }catch(e){
+        S.payBusy=false; el.disabled=false;
+        toastLong(!navigator.onLine ? t('errOffline') : t('payStartErr'));
+        if(S.subModal) openModal(subModalBody()); else render();
+      }
+      break;
+    }
     case 'pay-plan': S.payPlan=el.dataset.v;
       if(S.subModal) openModal(subModalBody());
       else if(document.querySelector('.plan-tier-list')) openModal(pricingModalBody(false));
@@ -4740,7 +4799,9 @@ document.addEventListener('change',async ev=>{
   if(el.dataset&&el.dataset.act==='cal-filter'){ S.calFilter=el.value||null; render(); return; }
   if(el.dataset&&el.dataset.act==='pay-tier'){
     S.payTier = parseInt(el.value,10)||3;
-    if(S.subModal) openModal(subModalBody()); else render();
+    if(S.subModal) openModal(subModalBody());
+    else if(modalHost.querySelector('.plan-tier-list')) openModal(pricingModalBody(false));
+    else render();
     return;
   }
   if(el.dataset&&el.dataset.act==='rate'){
@@ -4827,6 +4888,8 @@ setInterval(()=>{
       if(event==='PASSWORD_RECOVERY'){ S.recovery=true; render(); }
     });
   }
+  /* cennik z DB (aj pre neprihlaseneho — landing ukazuje ceny) */
+  if(LIVE) DB.loadPlany().then(r=>{ applyPlany(r); if(!S.role) render(); }).catch(()=>{});
   if(LIVE){
     S.loading=true;
     try{
@@ -4862,27 +4925,22 @@ setInterval(()=>{
   }
   render();
   if(S.role==='employee') ensureGeoPermission();
-  /* Navrat zo Stripe Checkoutu/portálu — webhook, ktory realne aktualizuje
-     people_limit v Supabase, moze dobehnut o pár sekúnd neskor ako presmerovanie
-     spat do appky, tak to na zaciatku par-krat skusime dotiahnut. */
-  const checkoutStatus = checkoutStatusFromUrl();
-  if(checkoutStatus){
-    clearCheckoutFromUrl();
-    if(checkoutStatus==='success'){
-      toastLong(t('checkoutSuccessMsg'));
-      if(LIVE && S.role==='owner'){
-        const before=S.peopleLimit;
-        for(let i=0;i<6;i++){
-          await new Promise(r=>setTimeout(r,2000));
-          try{
-            const st=await DB.loadSettings();
-            applySettings(st);
-            if(S.peopleLimit!==before){ render(); break; }
-          }catch(e){ break; }
-        }
+  /* Navrat z Whop checkoutu: webhook predlzi predplatne o par sekund neskor,
+     preto chvilu skusame dotiahnut nove platne_do. */
+  if(paymentReturnFromUrl()){
+    clearPaymentReturnFromUrl();
+    if(LIVE && S.role==='owner'){
+      toastLong(t('payThanksWait'));
+      const before=S.platneDo;
+      let done=false;
+      for(let i=0;i<8 && !done;i++){
+        await new Promise(r=>setTimeout(r,2500));
+        try{
+          const st=await DB.loadSettings(false);
+          if(st && st.platne_do!==before){ applySettings(st); S.platby=null; done=true; render(); toastLong(t('payThanks')); }
+        }catch(e){ break; }
       }
-    } else if(checkoutStatus==='cancel'){
-      toast(t('checkoutCancelMsg'));
+      if(!done) toastLong(t('payPending'));
     }
   }
   /* Ked sa telefon prebudi/appka vrati na popredie, over ci este plati

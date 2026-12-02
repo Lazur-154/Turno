@@ -33,3 +33,22 @@ Hotové a otestované v `turno-test` (`tests/smoke-auth.js`, 9/9 OK):
 - **Chybové hlášky SK/EN/DE** – zlé heslo, nepotvrdený e-mail (+ tlačidlo „poslať potvrdenie znova“), príliš veľa pokusov, existujúci účet, slabé heslo, neplatný e-mail, offline.
 - Registrácia: min. 8 znakov (predtým 6), kontrola formátu e-mailu.
 - Načítanie dát po prihlásení: jedna funkcia `loadOwnerData()`, dotazy paralelne (predtým 6 za sebou, kód 3× skopírovaný).
+
+## Fáza 2 – Platby cez Whop ✅ (kód), ⏳ ostré kľúče = MANUALNE_KROKY.md §8
+
+Dokumentácia Whop overená 2. 12. 2026 (docs.whop.com): `POST /api/v1/checkout_configurations` s `metadata`, webhooky v1 podľa **Standard Webhooks** (`webhook-id`, `webhook-timestamp`, `webhook-signature: v1,<base64>`, HMAC-SHA256 nad `id.timestamp.body`), udalosti `payment.succeeded`, `payment.failed`, `membership.activated`, `membership.updated`, sandbox `sandbox-api.whop.com`.
+
+- **Plány v konfigurácii** – tabuľka `plany` (ceny, limit ľudí, mesačne/ročne, `whop_plan_id`). Appka si ich načíta pri štarte (aj landing page), zmena ceny = `update` v DB.
+- **„Zaplatiť“** → Edge Function `whop-checkout` vytvorí checkout s `metadata.firma_id` (+ `plan_kluc`, kód firmy) a presmeruje. Návrat `?platba=ok` → appka počká, kým webhook predĺži `platne_do`.
+- **Edge Function `whop-webhook`**: bez platného podpisu **401** a nič sa nezapíše (overené: bez podpisu, zlý podpis); podpis overuje `verify.ts` (unit test `tests/unit/verify-webhook.test.mjs`, 8/8). Spracovanie v DB funkcii `whop_spracuj` (jedna transakcia):
+  - úspešná platba → predĺži o mesiac/rok (od dnes alebo od konca, ak ešte platí), nastaví limit ľudí podľa plánu;
+  - zrušenie / neúspešná platba → len stav, **nezamyká hneď** – platí `platne_do` + 3 dni grace;
+  - **idempotentná** – rovnaký `webhook-id` 2× = 1 záznam; tá istá platba `pay_…` pod iným webhook-id = tiež len 1 predĺženie (overené);
+  - každý event v tabuľke `platby` (firma_id, event, suma, mena, whop_id, raw JSON, čas). Raw JSON nevidí klient.
+- **Nastavenia → Spravovať predplatné**: stav (aktívne / zrušené / neúspešná platba / vypršalo), do kedy platí, plán, odkaz na správu/zrušenie vo Whop (`manage_url` z webhooku), **história platieb**.
+- Ručný prevod (IBAN + VS = kód firmy) ostal, skrytý pod **„Iný spôsob platby“** (ak ešte nie je nastavený žiadny Whop plán, je rozbalený – inak by sa nedalo zaplatiť vôbec).
+- **Stripe UI odstránené** (stav `billingBusy`, návrat `?checkout=`, komentáre). Edge funkcie `stripe-*` na produkcii treba zmazať ručne (§8).
+- **Zamknutie**: majiteľ vidí paywall (platobná karta hore), zamestnanci „Predplatné firmy vypršalo. Kontaktuj majiteľa.“; server odmieta zápisy (RLS + `emp_*`). **Dáta sa nikdy nemažú** (overené).
+- Dymový test `tests/smoke-pay.js`: 11/11 OK.
+
+Neotestované (chýbajú kľúče, ktoré môžeš vytvoriť len ty): reálny checkout vo Whop sandboxe a doručenie skutočného webhooku. Kód je pripravený, postup v MANUALNE_KROKY.md §8.

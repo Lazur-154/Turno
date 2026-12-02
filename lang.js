@@ -969,4 +969,36 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     accDeleteType:'Zur Bestätigung gib deine E-Mail ein:', accDeleteBtn:'Ja, endgültig löschen', accDeleted:'Konto und Unternehmen wurden gelöscht.',
     accDeleteWrong:'Die E-Mail stimmt nicht – nichts wurde gelöscht.', signoutBtn:'Abmelden', googleAccount:'Google-Konto'
   });
+
+  /* ---------------- platby (Whop) ---------------- */
+  add('sk',{
+    payPeopleLbl:'Koľko zamestnancov potrebuješ', payNowBtn:'Zaplatiť {suma}', payWhopHint:'Platba kartou cez Whop. Predplatné sa obnovuje automaticky, zrušiť ho môžeš kedykoľvek.',
+    payOtherMethod:'Iný spôsob platby (bankový prevod)', payRedirecting:'Presmerúvam na platbu…', payStartErr:'Platbu sa nepodarilo spustiť. Skús to znova alebo použi bankový prevod.',
+    payThanksWait:'Ďakujeme! Overujeme platbu…', payThanks:'Platba prijatá – predplatné je predĺžené.', payPending:'Platbu ešte spracúvame. O pár minút sa predplatné predĺži samo.',
+    subStavLbl:'Stav', subStavActive:'Aktívne', subStavCanceled:'Zrušené – neobnoví sa', subStavFailed:'Platba sa nepodarila – skontroluj kartu', subStavExpired:'Vypršalo',
+    subManageWhop:'Spravovať / zrušiť predplatné', subManageHint:'Predplatné spravuješ vo svojom účte na whop.com.',
+    payHistoryTitle2:'História platieb', payHistoryNone:'Zatiaľ žiadne platby.',
+    evPaid:'Platba prijatá', evFailed:'Platba zlyhala', evActivated:'Predplatné aktivované', evUpdated:'Zmena predplatného',
+    lockedEmpMsg:'Predplatné firmy vypršalo. Kontaktuj majiteľa. Tvoje odpracované hodiny ostávajú uložené.'
+  });
+  add('en',{
+    payPeopleLbl:'How many employees do you need', payNowBtn:'Pay {suma}', payWhopHint:'Card payment via Whop. The subscription renews automatically and you can cancel any time.',
+    payOtherMethod:'Other payment method (bank transfer)', payRedirecting:'Redirecting to payment…', payStartErr:'Could not start the payment. Try again or use a bank transfer.',
+    payThanksWait:'Thank you! Verifying your payment…', payThanks:'Payment received – your subscription has been extended.', payPending:'We are still processing your payment. Your subscription will be extended in a few minutes.',
+    subStavLbl:'Status', subStavActive:'Active', subStavCanceled:'Cancelled – will not renew', subStavFailed:'Payment failed – check your card', subStavExpired:'Expired',
+    subManageWhop:'Manage / cancel subscription', subManageHint:'You manage your subscription in your whop.com account.',
+    payHistoryTitle2:'Payment history', payHistoryNone:'No payments yet.',
+    evPaid:'Payment received', evFailed:'Payment failed', evActivated:'Subscription activated', evUpdated:'Subscription changed',
+    lockedEmpMsg:'The company subscription has expired. Please contact the owner. Your worked hours remain saved.'
+  });
+  add('de',{
+    payPeopleLbl:'Wie viele Mitarbeiter brauchst du', payNowBtn:'{suma} bezahlen', payWhopHint:'Kartenzahlung über Whop. Das Abo verlängert sich automatisch und ist jederzeit kündbar.',
+    payOtherMethod:'Andere Zahlungsart (Überweisung)', payRedirecting:'Weiterleitung zur Zahlung…', payStartErr:'Die Zahlung konnte nicht gestartet werden. Versuche es erneut oder nutze eine Überweisung.',
+    payThanksWait:'Danke! Zahlung wird geprüft…', payThanks:'Zahlung erhalten – dein Abo wurde verlängert.', payPending:'Wir verarbeiten deine Zahlung noch. Das Abo wird in wenigen Minuten verlängert.',
+    subStavLbl:'Status', subStavActive:'Aktiv', subStavCanceled:'Gekündigt – verlängert sich nicht', subStavFailed:'Zahlung fehlgeschlagen – prüfe deine Karte', subStavExpired:'Abgelaufen',
+    subManageWhop:'Abo verwalten / kündigen', subManageHint:'Du verwaltest dein Abo in deinem whop.com-Konto.',
+    payHistoryTitle2:'Zahlungsverlauf', payHistoryNone:'Noch keine Zahlungen.',
+    evPaid:'Zahlung erhalten', evFailed:'Zahlung fehlgeschlagen', evActivated:'Abo aktiviert', evUpdated:'Abo geändert',
+    lockedEmpMsg:'Das Abo des Unternehmens ist abgelaufen. Bitte wende dich an den Inhaber. Deine Arbeitsstunden bleiben gespeichert.'
+  });
 })(window.LANGS);
