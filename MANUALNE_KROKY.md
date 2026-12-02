@@ -72,9 +72,12 @@ Migrácie sú v `supabase/migrations/` a sú overené v `turno-test`. Na produkc
 3. `20261202020000_ucty.sql`
 4. `20261202030000_platby_whop.sql`
 5. `20261202040000_opravy_roly.sql` – pole „pozícia“ sa pri ňom **prenesie do rol** (nič sa nestratí) a stĺpec sa potom zmaže
-6. ďalšie súbory podľa dátumu v názve (pribudnú v ďalších fázach – pozri koniec tohto dokumentu)
+6. `20261202050000_throttle_oprava.sql`
+7. `20261202060000_poznamka_zmeny.sql`
 
 Každý súbor je samostatná transakcia – ak niečo zlyhá, nič sa nezmení a pošli mi chybu.
+
+**Alternatíva:** povedz mi „nasaď migrácie na produkciu“ a spustím ich za teba cez Supabase konektor (rovnaké súbory, v rovnakom poradí) a hneď overím výsledok. Odporúčam ešte predtým zálohu: Supabase → **Database → Backups** (na free pláne denná záloha je automatická; pred zásahom si môžeš stiahnuť aj *Download* z najnovšej).
 
 > ⚠ **Hneď potom** nasaď aj nový `index.html` (bod 6). Stará appka volá funkcie, ktoré sa zmenili (`emp_start`), a stanica potrebuje nový odkaz.
 
@@ -143,3 +146,26 @@ Menia sa v tabuľke `plany` (nie v kóde): `update public.plany set cena = 15 wh
 
 ### Upratanie po Stripe
 Supabase produkcia → **Edge Functions**: funkcie `stripe-webhook`, `stripe-checkout`, `stripe-portal` appka už nepoužíva – môžeš ich zmazať (⋯ → *Delete*). Stĺpce `stripe_*` v tabuľke `settings` som nechal (sú prázdne, mazanie stĺpcov v produkcii by bolo zbytočné riziko).
+
+## 9. Ručné testovanie (automaticky sa nedá)
+
+Po nasadení na produkciu (alebo proti testu cez `npm run serve` → http://127.0.0.1:4173):
+
+| # | Čo | Ako | Očakávané |
+|---|---|---|---|
+| 1 | **Google – nový účet** | Prihlásenie → „Pokračovať cez Google“ účtom, ktorý v Turne nie je | Po návrate si v appke, firma založená, Nastavenia → Účet ukazuje „Google účet“ |
+| 2 | **Google – existujúci e-mail** | Účet zaregistrovaný e-mailom+heslom → odhlásiť → „Pokračovať cez Google“ s tým istým Gmailom | Tá istá firma (nie nová prázdna), v Supabase → Authentication → Users je **jeden** riadok |
+| 3 | **Google + pozvánka** | Otvor pozývací odkaz `…?join=KOD` → „Pokračovať cez Google“ novým účtom | Zobrazí sa voľba „Pridať sa ako zamestnanec / Založiť firmu“; po „Pridať sa“ si zamestnanec s kódom |
+| 4 | **Reset hesla s reálnym e-mailom** | Zabudol som heslo → klik na odkaz v e-maili (po nastavení šablón a Redirect URL) | Slovenský e-mail, odkaz otvorí formulár na nové heslo |
+| 5 | **Reálny mobil – Android (Chrome)** | Zamestnanec v režime „sami“ s GPS: príchod v prevádzke a 200+ m od nej | V prevádzke OK, mimo „Si X m od prevádzky…“ |
+| 6 | **Reálny mobil – iPhone (Safari)** | To isté + osobný QR kód + skenovanie stanicou | Kamera sa spustí, QR sa načíta |
+| 7 | **Inštalácia PWA** | Android: „Stiahnuť appku“; iPhone: Zdieľať → Pridať na plochu | Ikona Turno, otvára sa bez lišty prehliadača, po zatvorení ostáva prihlásený |
+| 8 | **Aktualizácia PWA** | Nainštalovaná appka → nasadíš novú verziu → appku zatvor a otvor | Nová verzia hneď (bez mazania cache) |
+| 9 | **Whop sandbox** | §8a, testovacia karta 4242… | Predĺžené „Platí do“, v histórii „Platba prijatá“ |
+| 10 | **Whop zrušenie** | Vo Whop zruš predplatné | V appke stav „Zrušené – neobnoví sa“, appka funguje do konca obdobia + 3 dni |
+
+## 10. Testovací projekt turno-test
+
+- Slúži len na testy (`npm run test:boti`). Obsahuje pomocnú funkciu `test_exec` – **nikdy ju nedávaj na produkciu**.
+- Prístupy sú v `tests/.env` (nie je v gite). Ak ho nepotrebuješ, môžeš ho v Supabase pozastaviť (*Pause project*) – free plán ho aj tak po týždni nečinnosti pozastaví sám; pred ďalším testom ho stačí obnoviť (*Restore*).
+- Voliteľne: do `tests/.env` doplň `TEST_SUPABASE_SERVICE_ROLE_KEY` (Supabase turno-test → Project Settings → API Keys → *service_role*) – seed potom použije oficiálne `auth.admin` API.
