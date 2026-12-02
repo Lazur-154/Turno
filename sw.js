@@ -11,7 +11,10 @@
    Obrazky a fonty sa beru z cache, tie sa nemenia.
    ============================================================ */
 
-const VERSION = 'turno-v1.0';
+/* Pri kazdom nasadeni zmen VERSION (stara cache sa zmaze). Kod sa aj tak
+   berie zo siete a obchadza HTTP cache prehliadaca (cache:'no-cache'),
+   takze nova verzia sa prejavi hned pri dalsom otvoreni appky. */
+const VERSION = 'turno-2026-12-02';
 const SHELL = [
   './', './index.html', './lang.js', './manifest.json',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png'
@@ -51,7 +54,7 @@ self.addEventListener('fetch', e => {
   if (sameOrigin && isCode) {
     // SIET NAJPRV - po nasadeni opravy ju clovek dostane hned
     e.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'no-cache' })
         .then(res => {
           if (res && res.ok) {
             const copy = res.clone();

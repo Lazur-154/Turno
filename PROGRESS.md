@@ -52,3 +52,16 @@ Dokumentácia Whop overená 2. 12. 2026 (docs.whop.com): `POST /api/v1/checkout_
 - Dymový test `tests/smoke-pay.js`: 11/11 OK.
 
 Neotestované (chýbajú kľúče, ktoré môžeš vytvoriť len ty): reálny checkout vo Whop sandboxe a doručenie skutočného webhooku. Kód je pripravený, postup v MANUALNE_KROKY.md §8.
+
+## Fáza 3 – Doladenie funkcií ✅
+
+1. **Vrátenie omylom ukončenej zmeny** – zamestnanec v režime „sami“ môže obnoviť poslednú zmenu do 10 min (`emp_oprava_min`). **Nastavenia → Čo môžu zamestnanci sami opravovať**: *Nič / Vrátiť ukončenie / Upraviť časy*. „Upraviť časy“ = oprava príchodu/odchodu dnešnej zmeny (`emp_uprav_cas`, max. 16 h, nie do budúcnosti). Každá oprava ide do tabuľky `opravy_log` (kto, kedy, pôvodná → nová hodnota); majiteľ ju vidí v **Histórii → Opravy zamestnancov**. Server kontroluje všetko znova (okno, nastavenie, vlastná zmena).
+2. **Roly** – tabuľka `roly` (názov + predvolená sadzba), panel v **Ľudia**, návrhy (Kuchár, Čašník, Barista, Upratovačka, Predavač, Stolár, Brigádnik). Pri pridaní zamestnanca sa sadzba **predvyplní podľa roly**, dá sa prepísať. Zmena roly existujúcemu človeku sadzbu nemení (zámerne – mzda sa nemá zmeniť omylom).
+3. **Pole „pozícia“ odstránené** – existujúce pozície migrácia prenesie do rol (rovnaké názvy bez ohľadu na veľké písmená sa zlúčia), potom `drop column`. Preč aj z UI, `emp_me`, CSS a prekladov vo všetkých 9 jazykoch (kontroluje `npm run test:i18n`).
+4. **Stavy**: načítavanie (spinner pri štarte, prihlásení, v admin), prázdne stavy (aj „Zatiaľ žiadne zmeny“ u zamestnanca, „Zatiaľ žiadne platby“), **pruh „Si offline“** + po pripojení sa dáta samé dotiahnu, chyby siete sa hlásia zrozumiteľne (predtým surová hláška alebo nič – napr. odchod majiteľom pri výpadku zlyhal potichu). **Potvrdenie pred mazaním** zmeny a poznámky (predtým chýbalo), role.
+5. **Preklady** – `tests/i18n-check.js`: všetkých 431 použitých kľúčov existuje v SK/EN/DE. Opravené: tlačidlo „Zavrieť“ ukazovalo doslova `close` (kľúč chýbal vo všetkých jazykoch); admin obrazovka bola natvrdo po slovensky. Ostatné jazyky (cs, pl, hu, hr, bg, ru) pri nových textoch zobrazia angličtinu.
+6. **Mobil 360 px** – `tests/layout-check.js`: na žiadnej obrazovke nič nepreteká; všetky tlačidlá, polia a odkazy min. 44 px (predtým 28–42 px).
+7. **PWA aktualizácie** – service worker berie kód zo siete s `cache:'no-cache'` (predtým mohla 10 min HTTP cache GitHub Pages podstrčiť starú verziu), nová verzia cache `turno-2026-12-02`, appka kontroluje update pri návrate do popredia a každých 30 min a po prevzatí novým SW sa raz obnoví (nie počas otvoreného formulára).
+8. **Rýchlosť** – po prihlásení 1 dotaz na nastavenia + 6 paralelne (predtým 6–7 za sebou, zamestnanci aktívni a archivovaní zvlášť).
+
+Navyše: ochrana proti dvojkliku pri píchaní (klient aj server – `pg_advisory_xact_lock`).

@@ -71,7 +71,8 @@ Migrácie sú v `supabase/migrations/` a sú overené v `turno-test`. Na produkc
 2. `20261202010000_bezpecnost.sql`
 3. `20261202020000_ucty.sql`
 4. `20261202030000_platby_whop.sql`
-5. ďalšie súbory podľa dátumu v názve (pribudnú v ďalších fázach – pozri koniec tohto dokumentu)
+5. `20261202040000_opravy_roly.sql` – pole „pozícia“ sa pri ňom **prenesie do rol** (nič sa nestratí) a stĺpec sa potom zmaže
+6. ďalšie súbory podľa dátumu v názve (pribudnú v ďalších fázach – pozri koniec tohto dokumentu)
 
 Každý súbor je samostatná transakcia – ak niečo zlyhá, nič sa nezmení a pošli mi chybu.
 

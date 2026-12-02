@@ -296,9 +296,20 @@ tr.sum td:first-child{font-family:var(--disp);text-transform:uppercase;letter-sp
 .pcode b{font-family:var(--mono);color:var(--accent);font-size:14px;letter-spacing:.08em}
 .rate-edit input{width:74px;text-align:right;font-family:var(--mono);padding:7px 8px}
 .rate-edit span{font-family:var(--mono);font-size:13px;color:var(--bone-dim)}
-.position-row{margin-top:6px}
-.position-edit{max-width:220px;padding:6px 8px;font-size:13px;color:var(--bone-dim);border-color:var(--line)}
-.position-edit::placeholder{color:var(--muted)}
+.rola-row{margin-top:6px}
+.rola-edit{max-width:220px;padding:8px;font-size:13px;color:var(--bone-dim);border-color:var(--line);min-height:44px}
+.rola-item{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.rola-item .rola-name{flex:1;min-width:120px;font-weight:600}
+.rola-add{display:grid;grid-template-columns:1fr 110px auto;gap:8px;margin-top:10px}
+.rola-add input{padding:12px;min-width:0}
+@media (max-width:420px){ .rola-add{grid-template-columns:1fr 1fr} .rola-add .btn{grid-column:1 / -1} }
+/* dotykove ciele min. 44 px (Apple HIG / WCAG 2.5.5) — aj na mobile 360 px */
+.btn,a.btn,.btn.danger,.toggle,.sr-edit,.sr-del,.li-x,.icon-btn,.quick-btn,.addrow,.sheet-x,.brk-del{min-height:44px}
+input:not([type=checkbox]):not([type=radio]),select,textarea{min-height:44px}
+a.btn{display:inline-flex;align-items:center;justify-content:center}
+.btn.danger{padding:10px 14px}
+.toggle{display:inline-flex;align-items:center}
+.offline-bar{background:var(--rust);color:#fff;text-align:center;padding:8px 12px;font-size:14px;font-weight:600}
 @media(max-width:430px){
   .person{grid-template-columns:1fr auto;row-gap:10px}
   .person>div:first-child{grid-column:1/-1}
@@ -811,7 +822,12 @@ const S = {
   onboarding:false,      // novy ucet (napr. cez Google) s pozyvacim kodom -> vyber: firma alebo zamestnanec
   userEmail:'',          // e-mail prihlaseneho majitela (sekcia Ucet)
   authProviders:[],      // ['email'] / ['google'] / oboje
-  loading:false          // prebieha nacitanie dat po prihlaseni
+  loading:false,         // prebieha nacitanie dat po prihlaseni
+  roly:[],               // roly firmy (kuchar, casnik...) s predvolenou sadzbou
+  opravy:[],             // log oprav zmien zamestnancami (vidi majitel)
+  empOpravy:'vratit',    // co smu zamestnanci sami opravovat: nic | vratit | upravit
+  empOpravaMin:10,       // do kolkych minut mozu vratit omylom ukoncenu zmenu
+  online:navigator.onLine
 };
 /* Ak preklad chyba v aktualnom jazyku (napr. novy kluc este nie je
    prelozeny do vsetkych 9 jazykov), padneme na anglictinu a az potom
@@ -853,6 +869,16 @@ function todayISO(){return iso(new Date())}
 /* Databaza vracia chyby ako kratke kody, tu z nich robime vetu pre cloveka. */
 function punchErr(e){
   const m = String((e&&e.message)||'');
+  if(!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(m)) return t('errOffline');
+  if(m.indexOf('already on shift')>=0) return t('errAlreadyOnShift');
+  if(m.indexOf('predplatne_vyprsalo')>=0) return t('lockedEmpMsg');
+  if(m.indexOf('too_many')>=0) return t('errTooMany');
+  if(m.indexOf('prilis_rychlo')>=0) return t('errTooFast');
+  if(m.indexOf('zla_stanica')>=0) return t('stationBadStation');
+  if(m.indexOf('oprava_neskoro')>=0) return t('errFixTooLate');
+  if(m.indexOf('oprava_zakazana')>=0) return t('errFixNotAllowed');
+  if(m.indexOf('zly_cas')>=0) return t('badTime');
+  if(m.indexOf('not latest shift')>=0) return t('errFixTooLate');
   if(m.indexOf('prilis_daleko')>=0){
     const d = (m.match(/prilis_daleko:(\d+)/)||[])[1];
     return t('geoTooFar').replace('{m}', d||'?').replace('{r}', S.geoRadius);
@@ -938,6 +964,8 @@ function applySettings(st){
   S.predplatneStav = st.predplatne_stav || null;
   S.predplatnePlan = st.predplatne_plan || null;
   S.manageUrl = st.whop_manage_url || null;
+  S.empOpravy = st.emp_opravy || 'vratit';
+  S.empOpravaMin = st.emp_oprava_min || 10;
 }
 function subState(){
   const dl = subDaysLeft();
@@ -1113,7 +1141,13 @@ function makeCode(){
 function dbErr(e){
   const msg = (e && (e.message || e.error_description || e.hint || e.details)) || String(e);
   console.error('Turno — chyba databázy:', e);
-  toastLong('⚠ ' + msg);
+  /* surova technicka hlaska nic nepovie — prelozime tie, ktore pozname */
+  if(!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(msg)) return toastLong('⚠ '+t('errOffline'));
+  if(/people_limit_reached|limit_reached/.test(msg)) return toastLong('⚠ '+t('limitWarn'));
+  if(/row-level security|permission denied|42501/i.test(msg) && subState()==='locked') return toastLong('⚠ '+t('roToast'));
+  if(/duplicate key|23505/.test(msg)) return toastLong('⚠ '+t('errDuplicate'));
+  if(/cudzi_zamestnanec|cudzia_rola|chranene_pole/.test(msg)) return toastLong('⚠ '+t('errGeneric'));
+  toastLong('⚠ ' + t('errGeneric') + ' (' + msg.slice(0,120) + ')');
 }
 function toastLong(msg){
   const old=document.getElementById('toast'); if(old)old.remove();
@@ -1261,6 +1295,38 @@ const DB = {
   async resendConfirm(email){
     const {error} = await sb.auth.resend({type:'signup', email, options:{emailRedirectTo: appBase()+'?lang='+S.lang}});
     if(error) throw error;
+  },
+  /* --- roly (kuchar, casnik...) s predvolenou hodinovou sadzbou --- */
+  async loadRoly(){
+    if(!LIVE) return (MEM.roly||[]).slice();
+    return await sbop(()=>sb.from('roly').select('id,nazov,sadzba').order('nazov')) || [];
+  },
+  async addRola(row){
+    if(!LIVE){ const r={id:'r'+Date.now(), ...row}; (MEM.roly=MEM.roly||[]).push(r); return r; }
+    return sbop(()=>sb.from('roly').insert({...row, owner_id:S.ownerId}).select('id,nazov,sadzba').single());
+  },
+  async updateRola(id, patch){
+    if(!LIVE){ const r=(MEM.roly||[]).find(x=>x.id===id); if(r) Object.assign(r,patch); return; }
+    await sbop(()=>sb.from('roly').update(patch).eq('id',id));
+  },
+  async removeRola(id){
+    if(!LIVE){ MEM.roly=(MEM.roly||[]).filter(x=>x.id!==id); MEM.employees.forEach(e=>{ if(e.rola_id===id) e.rola_id=null; }); return; }
+    await sbop(()=>sb.from('roly').delete().eq('id',id));
+  },
+  async loadOpravy(){
+    if(!LIVE) return [];
+    return await sbop(()=>sb.from('opravy_log').select('id,employee_id,shift_id,kto,akcia,povodne,nove,cas').order('cas',{ascending:false}).limit(50)) || [];
+  },
+  async saveEmpOpravy(v){
+    if(!LIVE){ MEM.settings.emp_opravy=v; return; }
+    await sbop(()=>sb.from('settings').update({emp_opravy:v}).eq('owner_id',S.ownerId));
+  },
+  async empUpravCas(code, shiftId, arrival, departure){
+    if(!LIVE){
+      const sh=MEM.shifts.find(x=>x.id===shiftId); if(sh){ sh.arrival=arrival; sh.departure=departure; } return sh;
+    }
+    const data = await sbop(()=>sb.rpc('emp_uprav_cas',{p_code:code, p_shift:shiftId, p_arrival:arrival, p_departure:departure}));
+    return (data&&data[0])||null;
   },
   async loadPlany(){
     if(!LIVE) return [];
@@ -1431,12 +1497,12 @@ const DB = {
   /* --- nastavenie, kto zapisuje prichody a pozyvaci kod pre novych ludi --- */
   async loadSettings(create=true){
     if(!LIVE) return {punch_mode: MEM.settings.punch_mode, invite_code: MEM.settings.invite_code, people_limit: MEM.settings.people_limit, platne_do: null, typ_predplatneho: 'mesacne', geo_on:false, geo_radius:100, qr_token:'DEMO', station_token:'DEMO'};
-    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url').maybeSingle());
+    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min').maybeSingle());
     if(!data){
       if(!create) return null;
       // prvy start: zaloz riadok s predvolenym nastavenim (pozyvaci kod si databaza vygeneruje sama)
       const payload = S.ownerId ? {owner_id:S.ownerId, punch_mode:'owner'} : {punch_mode:'owner'};
-      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url').single());
+      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min').single());
       return ins||{punch_mode:'owner', people_limit:3};
     }
     return data;
@@ -1645,6 +1711,11 @@ const DB = {
   }
 };
 
+function rolaById(id){ return (S.roly||[]).find(r=>r.id===id) || null; }
+function rolaName(e){ const r=e&&rolaById(e.rola_id); return r ? r.nazov : ''; }
+/* Predvolene nazvy rol na rychle pridanie (len navrh, da sa prepisat). */
+function rolaPresets(){ return String(t('rolePresets')).split(',').map(x=>x.trim()).filter(Boolean); }
+
 function rememberUser(u){
   if(!u) return;
   S.ownerId = u.id;
@@ -1667,12 +1738,16 @@ async function loadOwnerData(){
     st = await DB.loadSettings(true);
   }
   applySettings(st);
-  const [emps, shifts, notes, pays] = await Promise.all([
+  const [emps, shifts, notes, pays, roly, opravy] = await Promise.all([
     DB.loadAllEmployees(),
     DB.loadShifts(),
     DB.loadNotes().catch(()=>[]),
-    DB.loadPayments().catch(()=>[])
+    DB.loadPayments().catch(()=>[]),
+    DB.loadRoly().catch(()=>[]),
+    DB.loadOpravy().catch(()=>[])
   ]);
+  S.roly = roly || [];
+  S.opravy = opravy || [];
   S.employees = emps.filter(e=>!e.removed_at);
   S.archivedEmployees = emps.filter(e=>e.removed_at);
   S.shifts = shifts || [];
@@ -1697,6 +1772,8 @@ function seedDemo(){
     {id:'e4',name:'Tomáš Varga',hourly_rate:8.00,access_code:'472691',last_login:null},
     {id:'e5',name:'Simona Jurčová',hourly_rate:6.50,access_code:'519437',last_login:ago(8)}
   ];
+  MEM.roly=[{id:'r1',nazov:'Čašník',sadzba:7.20},{id:'r2',nazov:'Kuchár',sadzba:8.00}];
+  MEM.employees[1].rola_id='r1'; MEM.employees[3].rola_id='r2';
   MEM.shifts=[];
   const patterns=[['08:00','16:00'],['16:00','23:00'],['10:00','18:00'],['12:00','20:00']];
   let n=0;
@@ -1793,6 +1870,7 @@ function render(){
   root.innerHTML = `
     <div id="app" class="${S.readonly?'ro':''}">
       ${viewHeader(S.role==='owner' ? navTabs() : '')}
+      ${S.online?'':`<div class="offline-bar" role="status" data-test="offline">${t('offlineBar')}</div>`}
       <main>${subBanner(st)}${
         S.role==='employee' ? viewMine() :
         S.view==='today' ? viewToday() :
@@ -2399,13 +2477,32 @@ function viewCal(){
         ${rows.length?`<button class="linkish" data-act="export-csv">⬇ ${t('exportCsvBtn')}</button>`:''}
       </div>
       ${rows.length?`<table>
-        <thead><tr><th>${t('person')}</th><th>${t('hours')}</th><th>€/h</th><th>${t('cost')}</th></tr></thead>
-        <tbody>${rows.map(r=>`<tr>
+        <thead><tr><th>${t('person')}</th><th>${t('hours')}</th><th>${cur()}/${t('hUnit')}</th><th>${t('cost')}</th></tr></thead>
+        <tbody>${rows.map(r=>`<tr data-test="mt-row" data-emp="${r.e.id}" data-h="${r.h.toFixed(4)}" data-c="${r.c.toFixed(4)}" data-rate="${+r.e.hourly_rate||0}">
           <td>${esc(r.e.name)}</td><td>${num(r.h,1)}</td>
           <td>${num(+r.e.hourly_rate||0,2)}</td><td>${money(r.c)}</td></tr>`).join('')}
-          <tr class="sum"><td>${t('total')}</td><td>${num(sumH,1)}</td><td></td><td>${money(sumC)}</td></tr>
+          <tr class="sum" data-test="mt-sum" data-h="${sumH.toFixed(4)}" data-c="${sumC.toFixed(4)}"><td>${t('total')}</td><td>${num(sumH,1)}</td><td></td><td>${money(sumC)}</td></tr>
         </tbody></table>`:`<div style="color:var(--bone-dim);font-size:14px">${t('noRecord')}</div>`}
-    </div>`;
+    </div>${opravyPanel()}`;
+}
+/* Co si zamestnanci sami opravili (vratenie odchodu, uprava casu) — kto, kedy, z coho na co. */
+function opravyPanel(){
+  const list=(S.opravy||[]).filter(o=>!S.calFilter||o.employee_id===S.calFilter);
+  if(!list.length) return '';
+  const tm=v=>v?hhmm(v):'—';
+  return `<div class="panel" style="margin-top:18px" data-test="opravy-log">
+    <div class="eyebrow" style="margin-bottom:10px">${t('fixLogTitle')}</div>
+    ${list.slice(0,30).map(o=>{
+      const e=empById(o.employee_id);
+      const a=o.povodne||{}, b=o.nove||{};
+      const what = o.akcia==='vratenie_odchodu'
+        ? `${t('fixLogUndo')}: ${t('left')} ${tm(a.departure)} → —`
+        : `${t('fixLogEdit')}: ${tm(a.arrival)}–${tm(a.departure)} → ${tm(b.arrival)}–${tm(b.departure)}`;
+      return `<div class="pay-hist-row"><div>
+        <div class="pay-hist-days">${esc(e?e.name:'?')}</div>
+        <div class="pay-hist-when">${esc(fmtDay(o.cas))} · ${hhmm(o.cas)} · ${esc(what)}</div></div></div>`;
+    }).join('')}
+  </div>`;
 }
 
 function dayDetail(key){
@@ -2803,31 +2900,28 @@ function viewPeople(){
     </div>
     <button class="linkish" data-act="regen-invite">${t('newInviteCode')}</button>
   </div>`;
-  /* Pozicie, ktore uz vlastnik niekde pouzil \u2014 ponukneme ako napovedu (datalist),
-     aby si ich pri dalsom pridavani/uprave nemusel pisat znova od nuly. */
-  const positions=[...new Set(S.employees.map(e=>e.position).filter(Boolean))];
-  const positionList = `<datalist id="position-datalist">${positions.map(p=>`<option value="${esc(p)}">`).join('')}</datalist>`;
-  return invite+positionList+`<div class="sec-head"><h2>${t('tabPeople')}</h2>
+  return invite+rolyPanel()+`<div class="sec-head"><h2>${t('tabPeople')}</h2>
     <button class="btn" data-act="new-person">+ ${t('addPerson')}</button></div>
     ${S.employees.length?S.employees.map(e=>{
       const pt=empTotals(e);
       return `
       <div class="person">
         <div>
-          <div class="pname">${esc(e.name)}${e.face_descriptors&&e.face_descriptors.length?` <span style="color:var(--verdigris);font-size:12px;font-weight:600">${t('faceEnrolledBadge')}</span>`:''}</div>
+          <div class="pname" data-test="person-name">${esc(e.name)}${e.face_descriptors&&e.face_descriptors.length?` <span style="color:var(--verdigris);font-size:12px;font-weight:600">${t('faceEnrolledBadge')}</span>`:''}</div>
           <div class="pcode">${t('codeLbl')}: <b>${esc(e.access_code||'\u2014')}</b></div>
           <div class="pcode">${loginInfo(e)}</div>
-          <div class="position-row">
-            <input type="text" class="position-edit" list="position-datalist"
-              value="${esc(e.position||'')}" placeholder="${t('positionPlaceholder')}"
-              data-act="position" data-id="${e.id}" aria-label="${t('position')}">
+          <div class="rola-row">
+            <select class="rola-edit" data-act="rola" data-id="${e.id}" aria-label="${t('roleLbl')}">
+              <option value="">${t('roleNone')}</option>
+              ${(S.roly||[]).map(r=>`<option value="${r.id}" ${r.id===e.rola_id?'selected':''}>${esc(r.nazov)}</option>`).join('')}
+            </select>
           </div>
           <div class="pcode" style="margin-top:6px">${t('remainingLbl')}: <b${pt.remaining>0?' style="color:var(--accent)"':''}>${money(pt.remaining)}</b>
             ${pt.paid>0?` \u00b7 <button class="linkish" data-act="pay-history" data-id="${e.id}">${t('paidLbl')}: <b>${money(pt.paid)}</b></button>`:''}</div>
         </div>
         <div class="rate-edit">
           <input type="number" step="0.10" min="0" value="${(+e.hourly_rate||0).toFixed(2)}"
-            data-act="rate" data-id="${e.id}" aria-label="${t('rate')}">
+            data-act="rate" data-id="${e.id}" data-test="rate-input" aria-label="${t('rate')}">
           <span>${cur()}/${t('hUnit')}</span>
         </div>
         <button class="btn ghost" data-act="pay-open" data-id="${e.id}">\ud83d\udcb6 ${t('payOutBtn')}</button>
@@ -2839,6 +2933,28 @@ function viewPeople(){
     ${archivedPeoplePanel()}
     ${supportPanel()}`;
 }
+/* Roly firmy: nazov + predvolena sadzba. Pri pridani cloveka sa sadzba
+   predvyplni podla roly (da sa prepisat). */
+function rolyPanel(){
+  const used = new Set((S.roly||[]).map(r=>r.nazov.toLowerCase()));
+  const presets = rolaPresets().filter(p=>!used.has(p.toLowerCase()));
+  return `<div class="panel" style="margin-bottom:18px" data-test="roly-panel">
+    <div class="eyebrow" style="margin-bottom:8px">${t('rolesTitle')}</div>
+    <p class="help" style="margin:0 0 10px">${t('rolesHint')}</p>
+    ${(S.roly||[]).length ? (S.roly||[]).map(r=>`<div class="rola-item" data-test="rola-item">
+        <span class="rola-name">${esc(r.nazov)}</span>
+        <span class="rate-edit"><input type="number" step="0.10" min="0" value="${(+r.sadzba||0).toFixed(2)}" data-act="rola-rate" data-id="${r.id}" aria-label="${t('rate')}"><span>${cur()}/${t('hUnit')}</span></span>
+        <button class="sr-del" data-act="rola-del" data-id="${r.id}" aria-label="${t('remove')}">🗑</button>
+      </div>`).join('') : `<p class="help" style="margin:0 0 8px">${t('rolesEmpty')}</p>`}
+    <div class="rola-add">
+      <input id="rola-new-name" list="rola-presets" placeholder="${t('roleNewPh')}" autocomplete="off" aria-label="${t('roleLbl')}">
+      <datalist id="rola-presets">${presets.map(p=>`<option value="${esc(p)}">`).join('')}</datalist>
+      <input id="rola-new-rate" type="number" step="0.10" min="0" placeholder="${cur()}/${t('hUnit')}" aria-label="${t('rate')}">
+      <button class="btn" data-act="rola-add">${t('add')}</button>
+    </div>
+  </div>`;
+}
+
 /* Archivovani ludia — odstraneni z beznej prevadzky, ale ich zmeny/vyplaty
    ostavaju zachovane. Da sa ich kedykolvek vratit spat. */
 function archivedPeoplePanel(){
@@ -2870,6 +2986,15 @@ function viewSettings(){
     <p class="help" style="margin:10px 0 0">${t('modeHint')}</p>
     <p class="help" style="margin:6px 0 0">${t('modeStationHint')}</p>
   </div>`;
+  const opravy = `<div class="panel" style="margin-bottom:18px" data-test="opravy-panel">
+    <div class="eyebrow" style="margin-bottom:10px">${t('empFixTitle')}</div>
+    <div class="presets" style="grid-template-columns:1fr 1fr 1fr">
+      <button data-act="emp-opravy" data-v="nic" aria-pressed="${S.empOpravy==='nic'}">${t('empFixNone')}</button>
+      <button data-act="emp-opravy" data-v="vratit" aria-pressed="${S.empOpravy==='vratit'}">${t('empFixUndo')}</button>
+      <button data-act="emp-opravy" data-v="upravit" aria-pressed="${S.empOpravy==='upravit'}">${t('empFixEdit')}</button>
+    </div>
+    <p class="help" style="margin:10px 0 0">${t('empFixHint').replace('{n}', S.empOpravaMin||10)}</p>
+  </div>`;
   const geo = geoPanel();
   const qr = qrPanel();
   const station = stationPanel() + scannerButtonsHtml();
@@ -2880,7 +3005,7 @@ function viewSettings(){
       <button data-act="theme" data-v="light" aria-pressed="${S.theme==='light'}">${t('themeToLight')}</button>
     </div>
   </div>`;
-  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+mode+geo+qr+station+theme+accountPanel();
+  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+mode+opravy+geo+qr+station+theme+accountPanel();
 }
 /* ---------- platobne udaje pre vlastnika ---------- */
 /* Zamestnanec toto NIKDY nevidi — predplatne neplati on a emp_me mu ani
@@ -2932,17 +3057,17 @@ function payBlock(){
    Vidi ho len majitel appky. Data aj zapis strazi Supabase (je_admin). */
 function viewAdmin(){
   if(S.adminRows===null){
-    return `<div class="panel"><div class="eyebrow">${'Admin'}</div>
-      <p class="help" style="margin:10px 0 0">${'Načítavam\u2026'}</p></div>`;
+    return `<div class="panel"><div class="eyebrow">Admin</div>
+      <div class="spinner" style="margin:14px auto"></div><p class="help" style="margin:10px 0 0;text-align:center">${t('admLoading')}</p></div>`;
   }
   if(!S.adminRows.length){
-    return `<div class="panel"><div class="eyebrow">${'Admin'}</div>
-      <p class="help" style="margin:10px 0 0">${'Zatiaľ tu nie je ani jedna firma.'}</p></div>`;
+    return `<div class="panel"><div class="eyebrow">Admin</div>
+      <p class="help" style="margin:10px 0 0">${t('admEmpty')}</p></div>`;
   }
   const rows = S.adminRows.map(r=>{
     const dni = (r.dni===null||r.dni===undefined) ? null : Number(r.dni);
     let stav, farba;
-    if(dni===null){ stav='bez obmedzenia'; farba=''; }
+    if(dni===null){ stav=t('admUnlimited'); farba=''; }
     else if(dni<-GRACE_DAYS){ stav=t('lockedTitle'); farba='color:#e08076'; }
     else if(dni<0){ stav=t('subOverdue'); farba='color:var(--accent)'; }
     else if(dni<=RENEW_WARN_DAYS){ stav=dni+' '+dayWord(dni); farba='color:var(--accent)'; }
@@ -2955,20 +3080,20 @@ function viewAdmin(){
       <td>${r.typ==='rocne'?t('payYearly'):t('payMonthly')}</td>
       <td>${r.pocet_ludi} / ${r.limit_ludi}</td>
       <td style="text-align:right;white-space:nowrap">
-        <button class="sr-edit" data-act="admin-add" data-kod="${esc(r.kod)}" data-typ="mesacne"${S.adminBusy?' disabled':''}>${'+1 mesiac'}</button>
-        <button class="sr-edit" data-act="admin-add" data-kod="${esc(r.kod)}" data-typ="rocne"${S.adminBusy?' disabled':''}>${'+1 rok'}</button>
-        <button class="sr-edit" data-act="admin-limit" data-kod="${esc(r.kod)}" data-lim="${r.limit_ludi}"${S.adminBusy?' disabled':''}>Plán</button>
+        <button class="sr-edit" data-act="admin-add" data-kod="${esc(r.kod)}" data-typ="mesacne"${S.adminBusy?' disabled':''}>${t('admAddMonth')}</button>
+        <button class="sr-edit" data-act="admin-add" data-kod="${esc(r.kod)}" data-typ="rocne"${S.adminBusy?' disabled':''}>${t('admAddYear')}</button>
+        <button class="sr-edit" data-act="admin-limit" data-kod="${esc(r.kod)}" data-lim="${r.limit_ludi}"${S.adminBusy?' disabled':''}>${t('admPlan')}</button>
       </td></tr>`;
   }).join('');
   return `<div class="panel">
     <div class="plan-row" style="margin-bottom:12px">
-      <div class="eyebrow">${'Admin'}</div>
-      <button class="linkish" data-act="admin-reload"${S.adminBusy?' disabled':''}>${'Obnoviť'}</button>
+      <div class="eyebrow">Admin</div>
+      <button class="linkish" data-act="admin-reload"${S.adminBusy?' disabled':''}>${t('admReload')}</button>
     </div>
-    <p class="help" style="margin:0 0 12px">${'Kód firmy je to, čo ti príde v poznámke pri platbe. Predĺženie sa počíta od dnešného dňa, alebo od konca predplatného, ak ešte platí.'}</p>
+    <p class="help" style="margin:0 0 12px">${t('admHelp')}</p>
     <div style="overflow-x:auto"><table>
-      <thead><tr><th>Kód</th><th>E-mail vlastníka</th><th>Platí do</th>
-        <th>Zostáva</th><th>Typ</th><th>Ľudí</th><th></th></tr></thead>
+      <thead><tr><th>${t('admCode')}</th><th>${t('admEmail')}</th><th>${t('admUntil')}</th>
+        <th>${t('admLeft')}</th><th>${t('admType')}</th><th>${t('admPeople')}</th><th></th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
   </div>`;
@@ -3435,18 +3560,38 @@ function myCard(sh, isLatest){
       <button class="punch-big out" data-act="my-out" data-id="${sh.id}">${t('leave')}</button>
       <button class="punch-sec" data-act="my-break-start" data-id="${sh.id}">${t('breakStart')}</button>`;
   }else{
-    // ak nahodou pipol odchod omylom, moze si zmenu vratit \u2014 len tu poslednu dnesnu
-    const undoBtn = isLatest ? `<button class="linkish" data-act="my-undo-out" data-id="${sh.id}">${t('resumeShiftBtn')}</button>` : '';
+    // ak nahodou pipol odchod omylom, moze si zmenu vratit — len tu poslednu a len kratko po odchode
+    const okno = (Date.now()-new Date(sh.departure).getTime()) <= (S.empOpravaMin||10)*60000;
+    const undoBtn = (isLatest && okno && S.empOpravy!=='nic')
+      ? `<button class="linkish" data-act="my-undo-out" data-id="${sh.id}">${t('resumeShiftBtn')}</button>` : '';
     body=`<div class="status fin">${t('doneLbl')} \u00b7 <b class="${fresh}">${durLong(h)}</b></div>${undoBtn}`;
   }
-  return `<div class="card ${st}">
+  const editBtn = (S.empOpravy==='upravit' && sh.arrival) ? `<button class="li-x" data-act="my-fix" data-id="${sh.id}">${t('fix')}</button>` : '';
+  return `<div class="card ${st}" data-test="my-card" data-state="${st||'planned'}">
     <div class="card-top"><div>
       <div class="name">${t('todayLbl')}</div>
       <div class="plan">${esc(planLabel(sh))}</div>
-    </div></div>
+    </div>${editBtn}</div>
     ${body}
     ${brs(sh).length?breakList(sh,true):''}
   </div>`;
+}
+
+function myFixModalBody(id){
+  const sh=S.shifts.find(x=>x.id===id); if(!sh) return '';
+  return `<div class="scrim" data-act="scrim"><div class="sheet">
+    <div class="sheet-head"><h3>${t('fix')}</h3>
+      <button class="sheet-x" data-act="close" aria-label="${t('cancel')}">✕</button></div>
+    <p class="help">${t('myFixHint')}</p>
+    <div class="two">
+      <div><label for="mf-arr">${t('arrived')}</label><input id="mf-arr" type="time" value="${sh.arrival?hhmm(sh.arrival):''}" style="padding:14px"></div>
+      <div><label for="mf-dep">${t('left')}</label><input id="mf-dep" type="time" value="${sh.departure?hhmm(sh.departure):''}" style="padding:14px" ${sh.departure?'':'disabled'}></div>
+    </div>
+    <div class="sheet-act">
+      <button class="btn ghost" data-act="close">${t('cancel')}</button>
+      <button class="btn" data-act="my-fix-save" data-id="${id}">${t('save')}</button>
+    </div>
+  </div></div>`;
 }
 
 /* Poloha je pri instalovanej appke (WebAPK) v Nastaveniach telefonu vidno
@@ -3522,7 +3667,7 @@ function viewMine(){
     </div>`;
   }
 
-  return `${me.position?`<div class="eyebrow" style="margin-bottom:10px">${esc(me.position)}</div>`:''}
+  return `${me.rola?`<div class="eyebrow" style="margin-bottom:10px" data-test="my-role">${esc(me.rola)}</div>`:''}
     <div class="ribbon">
       <div><div class="k">${t('myHours')}</div><div class="v">${num(h,1)}</div></div>
       <div><div class="k">${cur()}/${t('hUnit')}</div><div class="v">${num(+me.hourly_rate||0,2)}</div></div>
@@ -3543,6 +3688,7 @@ function viewMine(){
       </div>`;
     }).join('')}`:''}
     <div class="sec-head"><h2>${t('myShifts')}</h2></div>
+    ${all.length?'':`<p class="plainline quiet" data-test="mine-empty">${t('noShiftsMine')}</p>`}
     <div class="nav-week">
       <button data-act="mine-month" data-v="-1">\u2039</button>
       <span class="lbl">${T[S.lang].months[cm]} ${cy}</span>
@@ -3771,8 +3917,11 @@ function openPersonModal(){
       <button class="sheet-x" data-act="close" aria-label="${t('cancel')}">✕</button></div>
     <div class="fg">
       <div><label>${t('name')}</label><input id="p-name" autocomplete="off"></div>
-      <div><label>${t('position')}</label><input id="p-position" list="position-datalist" placeholder="${t('positionPlaceholder')}" autocomplete="off"></div>
-      <div><label>${t('rate')} (€/h)</label><input id="p-rate" type="number" step="0.10" min="0" value="6.50" class="mono"></div>
+      <div><label for="p-rola">${t('roleLbl')}</label><select id="p-rola" data-act="p-rola" style="padding:14px">
+        <option value="">${t('roleNone')}</option>
+        ${(S.roly||[]).map(r=>`<option value="${r.id}" data-rate="${(+r.sadzba||0).toFixed(2)}">${esc(r.nazov)} (${num(+r.sadzba||0,2)} ${cur()}/${t('hUnit')})</option>`).join('')}
+      </select></div>
+      <div><label for="p-rate">${t('rate')} (${cur()}/${t('hUnit')})</label><input id="p-rate" type="number" step="0.10" min="0" value="6.50" class="mono"></div>
     </div>
     <div class="sheet-act">
       <button class="btn ghost" data-act="close">${t('cancel')}</button>
@@ -3789,6 +3938,7 @@ function closeModal(){
   }
   modalHost.innerHTML='';
   document.body.classList.remove('locked');
+  if(S.pendingReload){ const f=S.pendingReload; S.pendingReload=null; setTimeout(f,50); }
 }
 /* ---------- Nastavenie tvare zamestnanca (experimentalna funkcia) ----------
    Ziadne tlacidlo "odfotit" — funguje ako nastavenie Face ID v mobile:
@@ -3913,7 +4063,7 @@ document.addEventListener('keydown',ev=>{
 /* ============================================================
    EVENTS
    ============================================================ */
-const RO_ALLOWED = ['pay-whop','manage-sub','forgot-send','reset-save','reset-cancel','resend-confirm','acc-delete-open','acc-delete-confirm','acc-email','acc-pass','ob-create','ob-join',
+const RO_ALLOWED = ['my-fix','pay-whop','manage-sub','forgot-send','reset-save','reset-cancel','resend-confirm','acc-delete-open','acc-delete-confirm','acc-email','acc-pass','ob-create','ob-join',
   'close','scrim','copy-iban','copy-invite','detail','install-app','lang',
   'ltab','month','pay-plan','pickday','plan-month','plan-pick','mine-month','mine-pick','show-pricing','signout','view',
   'signin-owner','signin-emp','signup-owner','do-join','demo',
@@ -4107,7 +4257,7 @@ document.addEventListener('click',async ev=>{
     case 'undo': {
       if(!S.undo)break;
       const {id,field}=S.undo;
-      await DB.updateShift(id,{[field]:null});
+      try{ await DB.updateShift(id,{[field]:null}); }catch(err){ dbErr(err); break; }
       const sh=S.shifts.find(x=>x.id===id); if(sh)sh[field]=null;
       S.undo=null; render(); break;
     }
@@ -4116,14 +4266,14 @@ document.addEventListener('click',async ev=>{
       const id=el.dataset.id;
       const sh=S.shifts.find(x=>x.id===id); if(!sh||onBreak(sh))break;
       const list=brs(sh).concat([{s:new Date().toISOString(),e:null}]);
-      await DB.updateShift(id,{breaks:list});
+      try{ await DB.updateShift(id,{breaks:list}); }catch(err){ dbErr(err); break; }
       sh.breaks=list; S.justStamped=id; render(); S.justStamped=null; break;
     }
     case 'break-end': {
       const id=el.dataset.id;
       const sh=S.shifts.find(x=>x.id===id); const b=sh&&onBreak(sh); if(!b)break;
       const list=brs(sh).slice(); list[list.length-1]={...b,e:new Date().toISOString()};
-      await DB.updateShift(id,{breaks:list});
+      try{ await DB.updateShift(id,{breaks:list}); }catch(err){ dbErr(err); break; }
       sh.breaks=list; S.justStamped=id; render(); S.justStamped=null; break;
     }
 
@@ -4156,6 +4306,8 @@ document.addEventListener('click',async ev=>{
        sa never). */
     case 'my-undo-out': {
       const id=el.dataset.id;
+      if(el.disabled) break;
+      el.disabled=true;
       try{
         const sh=await DB.empUndoDeparture(S.myCode, id);
         if(sh){
@@ -4163,12 +4315,63 @@ document.addEventListener('click',async ev=>{
           if(i>=0) S.shifts[i]={...S.shifts[i], ...sh};
         }
         S.justStamped=id; render(); S.justStamped=null;
-      }catch(e){ toast(t('readOnlyNote')); }
+      }catch(e){ el.disabled=false; toast(punchErr(e)); }
+      break;
+    }
+    case 'my-fix': openModal(myFixModalBody(el.dataset.id)); break;
+    case 'my-fix-save': {
+      const id=el.dataset.id;
+      const sh=S.shifts.find(x=>x.id===id); if(!sh) break;
+      const av=(document.getElementById('mf-arr')||{}).value;
+      const dv=(document.getElementById('mf-dep')||{}).value;
+      if(!av){ toast(t('badTime')); break; }
+      const base = sh.arrival || (sh.date+'T00:00:00');
+      const a = mkAt(base, av); const aIso = a ? a.toISOString() : null;
+      const dIso = (sh.departure && dv) ? mkAfter(aIso, dv) : null;
+      el.disabled=true;
+      try{
+        const r=await DB.empUpravCas(S.myCode, id, aIso, dIso);
+        if(r){ const i=S.shifts.findIndex(x=>x.id===id); if(i>=0) S.shifts[i]={...S.shifts[i], ...r}; }
+        closeModal(); toast(t('saved')); render();
+      }catch(e){ el.disabled=false; toastLong(punchErr(e)); }
+      break;
+    }
+    case 'emp-opravy': {
+      const v=el.dataset.v; if(v===S.empOpravy) break;
+      const old=S.empOpravy; S.empOpravy=v; render();
+      try{ await DB.saveEmpOpravy(v); toast(t('saved')); }catch(e){ S.empOpravy=old; dbErr(e); render(); }
+      break;
+    }
+    case 'rola-add': {
+      const name=((document.getElementById('rola-new-name')||{}).value||'').trim();
+      const rate=Math.max(0, parseFloat((document.getElementById('rola-new-rate')||{}).value)||0);
+      if(!name){ toast(t('nameRequired')); break; }
+      if((S.roly||[]).some(r=>r.nazov.toLowerCase()===name.toLowerCase())){ toast(t('errDuplicate')); break; }
+      el.disabled=true;
+      try{
+        const r=await DB.addRola({nazov:name, sadzba:rate});
+        S.roly.push(r); S.roly.sort((a,b)=>a.nazov.localeCompare(b.nazov,'sk'));
+        toast(t('added')); render();
+      }catch(e){ el.disabled=false; dbErr(e); }
+      break;
+    }
+    case 'rola-del': {
+      const id=el.dataset.id;
+      if(!confirm(t('confirmDelRole'))) break;
+      try{
+        await DB.removeRola(id);
+        S.roly=S.roly.filter(r=>r.id!==id);
+        S.employees.concat(S.archivedEmployees||[]).forEach(e=>{ if(e.rola_id===id) e.rola_id=null; });
+        toast(t('removed')); render();
+      }catch(e){ dbErr(e); }
       break;
     }
     case 'my-in': case 'my-out': case 'my-break-start': case 'my-break-end': {
       const map={'my-in':'in','my-out':'out','my-break-start':'break_start','my-break-end':'break_end'};
       const id=el.dataset.id;
+      if(el.disabled || S.punchBusy) break;
+      S.punchBusy=true;
+      try{
       /* Ked plati okruh a clovek nema QR z plagatu, potrebujeme polohu.
          Prestavky nechavame bez overovania — clovek uz v praci je. */
       let pos=null;
@@ -4197,6 +4400,7 @@ document.addEventListener('click',async ev=>{
         });
         S.justStamped=id; render(); S.justStamped=null;
       }catch(e){ toast(punchErr(e)); }
+      }finally{ S.punchBusy=false; }
       break;
     }
 
@@ -4266,7 +4470,7 @@ document.addEventListener('click',async ev=>{
     }
     case 'clear-dep': {
       const id=el.dataset.id;
-      await DB.updateShift(id,{departure:null});
+      try{ await DB.updateShift(id,{departure:null}); }catch(err){ dbErr(err); break; }
       const sh=S.shifts.find(x=>x.id===id); if(sh)sh.departure=null;
       closeModal(); toast(t('saved')); render(); break;
     }
@@ -4343,15 +4547,15 @@ document.addEventListener('click',async ev=>{
     case 'admin-limit': {
       const kod=el.dataset.kod;
       const teraz=el.dataset.lim;
-      const zoznam=PLAN_TIERS.map((x,i)=>(x.upTo===Infinity?9999:x.upTo)+' = '+tierLabel(x,i)+' ('+x.price+' €/mes)').join('\n');
-      const v=prompt('Nový limit ľudí pre firmu '+kod+':\n\n'+zoznam+'\n\nTeraz: '+teraz, teraz);
+      const zoznam=PLAN_TIERS.map((x,i)=>(x.upTo===Infinity?9999:x.upTo)+' = '+tierLabel(x,i)+' ('+tierPriceLabel(x,'mesacne')+')').join('\n');
+      const v=prompt(t('admLimitPrompt').replace('{kod}',kod)+'\n\n'+zoznam+'\n\n'+t('admLimitNow')+': '+teraz, teraz);
       if(v===null) break;
       const lim=parseInt(v,10);
-      if(!lim||lim<1){ toast('Zlé číslo'); break; }
+      if(!lim||lim<1){ toast(t('admBadNumber')); break; }
       S.adminBusy=true; render();
       try{
         await DB.adminLimit(kod,lim);
-        toast(kod+' \u2013 limit '+lim);
+        toast(t('admLimitDone').replace('{kod}',kod).replace('{n}',lim));
         if(kod===S.inviteCode) S.peopleLimit=lim;
       }catch(err){ dbErr(err); }
       S.adminBusy=false; S.adminRows=null; render(); loadAdmin();
@@ -4460,12 +4664,12 @@ document.addEventListener('click',async ev=>{
     case 'admin-reload': S.adminRows=null; render(); loadAdmin(); break;
     case 'admin-add': {
       const kod=el.dataset.kod, typ=el.dataset.typ;
-      if(!confirm('Predĺžiť predplatné firme '+kod+' o '+(typ==='rocne'?'jeden rok':'jeden mesiac')+'?')) break;
+      if(!confirm(t('admConfirmExtend').replace('{kod}',kod).replace('{obd}', typ==='rocne'?t('admYear'):t('admMonth')))) break;
       S.adminBusy=true; render();
       try{
         const res=await DB.adminPredlz(kod,typ,1);
         const novy=(res&&res[0]&&res[0].plati_do)||null;
-        toast(kod+' \u2013 platí do '+(novy?fmtDay(novy):'?'));
+        toast(t('admExtended').replace('{kod}',kod).replace('{d}', novy?fmtDay(novy):'?'));
         if(kod===S.inviteCode && novy){ S.platneDo=novy; S.typPredplatneho=typ; }
       }catch(err){ dbErr(err); }
       S.adminBusy=false; S.adminRows=null; render(); loadAdmin();
@@ -4537,6 +4741,8 @@ document.addEventListener('click',async ev=>{
 
     case 'punch-in': {
       const id=el.dataset.id;
+      if(el.disabled) break;
+      el.disabled=true;
       const now=new Date().toISOString();
       try{
         await DB.updateShift(id,{arrival:now});
@@ -4556,13 +4762,18 @@ document.addEventListener('click',async ev=>{
         list[list.length-1]={...list[list.length-1],e:now};
         patch.breaks=list; sh.breaks=list;
       }
-      await DB.updateShift(id,patch);
+      try{ await DB.updateShift(id,patch); }
+      catch(err){ dbErr(err); break; }
       sh.departure=now;
       S.justStamped=id; setUndo(id,'departure'); render(); S.justStamped=null; break;
     }
     /* prichod bez planu — zmena sa zalozi az teraz */
     case 'quick-in': {
       const emp=el.dataset.id;
+      if(el.disabled) break;
+      el.disabled=true;
+      /* ak uz medzicasom (iny tab / druhe zariadenie) ma otvorenu zmenu, druhu nezakladaj */
+      if(S.shifts.some(x=>x.employee_id===emp && x.date===todayISO() && x.arrival && !x.departure)){ render(); break; }
       const now=new Date().toISOString();
       const row={employee_id:emp,date:todayISO(),plan_start:null,plan_end:null,
                  arrival:now,departure:null,breaks:[]};
@@ -4638,6 +4849,7 @@ document.addEventListener('click',async ev=>{
     }
     case 'del-shift': {
       const id=el.dataset.id;
+      if(!confirm(t('confirmDelShift'))) break;
       try{
         await DB.removeShift(id);
         S.shifts=S.shifts.filter(x=>x.id!==id); toast(t('removed')); render();
@@ -4654,12 +4866,12 @@ document.addEventListener('click',async ev=>{
       const nameEl=document.getElementById('p-name');
       if(!nameEl) return; // modal uz zatvorene (napr. dvojity klik) — nic nerob
       const name=(nameEl.value||'').trim();
-      const position=(document.getElementById('p-position').value||'').trim();
+      const rolaId=(document.getElementById('p-rola')||{}).value||null;
       const rate=parseFloat(document.getElementById('p-rate').value)||0;
       if(!name){toast(t('nameRequired'));return;}
       el.disabled=true; // zabrani dvojitemu odoslaniu pri pomalej sieti / dvojitom kliku
       try{
-        const e=await DB.addEmployee({name,position:position||null,hourly_rate:rate,access_code:makeCode()});
+        const e=await DB.addEmployee({name,rola_id:rolaId||null,hourly_rate:rate,access_code:makeCode()});
         S.employees.push(e); S.employees.sort((a,b)=>a.name.localeCompare(b.name));
         closeModal(); toast(t('added')); render();
       }catch(err){
@@ -4780,6 +4992,7 @@ document.addEventListener('click',async ev=>{
     }
     case 'del-note': {
       const id=el.dataset.id;
+      if(!confirm(t('confirmDelNote'))) break;
       try{
         await DB.removeNote(id);
         S.notes=S.notes.filter(x=>x.id!==id);
@@ -4820,14 +5033,32 @@ document.addEventListener('change',async ev=>{
     if(out) out.textContent=money(sum);
     return;
   }
-  if(el.dataset&&el.dataset.act==='position'){
-    const v=(el.value||'').trim();
+  if(el.dataset&&el.dataset.act==='p-rola'){
+    /* sadzba sa predvyplni podla roly — clovek ju moze prepisat */
+    const opt=el.selectedOptions&&el.selectedOptions[0];
+    const rateEl=document.getElementById('p-rate');
+    if(opt && opt.dataset.rate && rateEl) rateEl.value=opt.dataset.rate;
+    return;
+  }
+  if(el.dataset&&el.dataset.act==='rola'){
+    const v=el.value||null;
     try{
-      await DB.updateEmployee(el.dataset.id,{position:v||null});
-      const e=empById(el.dataset.id); if(e)e.position=v||null;
+      await DB.updateEmployee(el.dataset.id,{rola_id:v});
+      const e=empById(el.dataset.id); if(e)e.rola_id=v;
+      toast(t('saved'));
+    }catch(err){ dbErr(err); render(); }
+    return;
+  }
+  if(el.dataset&&el.dataset.act==='rola-rate'){
+    const v=Math.max(0, parseFloat(el.value)||0);
+    try{
+      await DB.updateRola(el.dataset.id,{sadzba:v});
+      const r=rolaById(el.dataset.id); if(r) r.sadzba=v;
       toast(t('saved'));
     }catch(err){ dbErr(err); }
+    return;
   }
+  if(el.dataset&&el.dataset.act==='emp-opravy-min'){ return; }
 });
 
 /* Prihlasenie zamestnanca kodom — spolocne pre formular, pozvanku aj obnovu po refreshi.
@@ -4959,8 +5190,30 @@ setInterval(()=>{
       }catch(e){}
     }
   });
+  /* Vypadok internetu: pruh hore + po navrate dotiahneme cerstve data. */
+  window.addEventListener('offline', ()=>{ S.online=false; render(); });
+  window.addEventListener('online', async ()=>{
+    S.online=true; render();
+    try{
+      if(S.role==='owner' && LIVE){ await loadOwnerData(); render(); }
+      else if(S.role==='employee' && S.myCode){ S.shifts=await DB.employeeShifts(S.myCode); render(); }
+    }catch(e){}
+  });
+  /* PWA: nova verzia sa nainstaluje na pozadi; ked prevezme kontrolu,
+     stranku raz obnovime — nikto neostane zaseknuty na starej verzii. */
   if('serviceWorker' in navigator){
-    navigator.serviceWorker.register('sw.js').catch(()=>{});
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded=false;
+    navigator.serviceWorker.addEventListener('controllerchange', ()=>{
+      if(!hadController || reloaded) return;
+      /* neprerusit rozpisany formular — obnovime az ked je okno zatvorene */
+      const doReload=()=>{ if(reloaded) return; reloaded=true; location.reload(); };
+      if(!modalHost.innerHTML) doReload(); else S.pendingReload=doReload;
+    });
+    navigator.serviceWorker.register('sw.js').then(reg=>{
+      document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') reg.update().catch(()=>{}); });
+      setInterval(()=>reg.update().catch(()=>{}), 30*60*1000);
+    }).catch(()=>{});
   }
   window.addEventListener('beforeinstallprompt', e=>{
     e.preventDefault();
