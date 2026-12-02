@@ -20,3 +20,16 @@ Testovací Supabase projekt: **turno-test** (`zysikjokuoknmnmrpciz`, eu-central-
 - `supabase/migrations/20261202000000_baseline.sql` – presná kópia produkčnej schémy (na produkciu sa nespúšťa).
 - `supabase/migrations/20261202010000_bezpecnost.sql` – opravy B1–B9, aplikované a overené v `turno-test`.
 - **Na produkciu zatiaľ nič nešlo** – postup v `MANUALNE_KROKY.md`.
+
+## Fáza 1 – Prihlásenie a účty ✅
+
+Hotové a otestované v `turno-test` (`tests/smoke-auth.js`, 9/9 OK):
+- **Zabudnuté heslo** – odkaz na prihlasovacej obrazovke → `resetPasswordForEmail(..., { redirectTo: '<web>/reset-hesla/' })`. Stav „e-mail odoslaný“ sa ukáže **vždy** (aj pre neexistujúci účet).
+- **`/reset-hesla/`** – statická stránka prenesie tokeny do appky (`?reset=1` + `#hash`), appka zachytí `PASSWORD_RECOVERY`, formulár 2× heslo, min. 8 znakov → `updateUser({ password })` → rovno do appky. Neplatný/starý odkaz → hláška + formulár na nový.
+- **E-mailové šablóny SK** – `supabase/templates/` (potvrdenie registrácie, reset, zmena e-mailu) + návod v `MANUALNE_KROKY.md`.
+- **Google** – tlačidlo pri prihlásení aj registrácii; pozývací kód (`?join=`) sa pred presmerovaním uloží do `localStorage`. Nový Google účet bez firmy s pozvánkou dostane voľbu „Pridať sa ako zamestnanec“ / „Založiť novú firmu“; bez pozvánky sa firma založí rovnako ako pri bežnej registrácii. Prepojenie s existujúcim e-mailovým účtom robí Supabase automaticky (rovnaký overený e-mail). Postup Google Cloud → `MANUALNE_KROKY.md`. **Automaticky sa otestovať nedá** – je v zozname na ručné testovanie.
+- **Zostať prihlásený** – session supabase-js v `localStorage` sa obnovuje (overené refreshom), zamestnanec cez uložený kód.
+- **Nastavenia → Účet** – zmena e-mailu (potvrdzovací odkaz), zmena hesla (overí súčasné heslo), pre Google účet „Nastaviť heslo“, odhlásenie, **zmazanie účtu a firmy** (potvrdenie napísaním e-mailu; DB funkcia `zmaz_moju_firmu`).
+- **Chybové hlášky SK/EN/DE** – zlé heslo, nepotvrdený e-mail (+ tlačidlo „poslať potvrdenie znova“), príliš veľa pokusov, existujúci účet, slabé heslo, neplatný e-mail, offline.
+- Registrácia: min. 8 znakov (predtým 6), kontrola formátu e-mailu.
+- Načítanie dát po prihlásení: jedna funkcia `loadOwnerData()`, dotazy paralelne (predtým 6 za sebou, kód 3× skopírovaný).

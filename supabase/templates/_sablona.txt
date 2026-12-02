@@ -1,0 +1,3 @@
+Spolocny vzhlad e-mailov: tmavomodra #0E2530, oranzovy akcent #E8833A, logo "turn" + oranzove "o".
+Premenne Supabase: {{ .ConfirmationURL }}, {{ .Email }}, {{ .NewEmail }}, {{ .SiteURL }}.
+Vlozenie: Supabase Dashboard -> Authentication -> Emails (Templates) -> prislusna sablona.

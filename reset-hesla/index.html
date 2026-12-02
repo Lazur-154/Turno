@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Turno — nové heslo</title>
+<style>body{background:#0E2530;color:#e8e2d6;font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}</style>
+</head>
+<body>
+<p>Turno…</p>
+<script>
+/* Supabase sem po kliknuti na odkaz v e-maili posle tokeny (v #hash alebo ?code=).
+   Appka je jeden subor (index.html), takze ich len prenesieme o uroven vyssie
+   a pridame ?reset=1 — appka potom ukaze formular na nove heslo. */
+(function(){
+  var q = new URLSearchParams(location.search);
+  q.set('reset','1');
+  location.replace('../?' + q.toString() + location.hash);
+})();
+</script>
+<noscript><a href="../">Pokračovať do Turna</a></noscript>
+</body>
+</html>

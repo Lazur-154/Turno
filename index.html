@@ -534,11 +534,18 @@ body.locked{overflow:hidden}
 input[type="time"],input[type="date"]{-webkit-appearance:none;appearance:none;display:block;box-sizing:border-box;min-width:0;max-width:100%;min-height:48px;text-align:left}
 input[type="time"]::-webkit-date-and-time-value,input[type="date"]::-webkit-date-and-time-value{text-align:left;min-height:1.45em}
 .scrim{cursor:pointer}.sheet{cursor:auto}
+/* ---- doplnky 12/2026: nacitanie, ucet ---- */
+.boot-load{min-height:70vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:22px}
+.spinner{width:34px;height:34px;border-radius:50%;border:3px solid rgba(127,127,127,.25);border-top-color:var(--accent);animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.acc-det{border-top:1px solid var(--line);padding:4px 0}
+.acc-det summary{cursor:pointer;min-height:44px;display:flex;align-items:center;color:var(--accent);font-size:15px}
+.acc-det input{width:100%;padding:13px}
 </style>
 </head>
 <body>
 
-<div id="root"></div>
+<div id="root"><div class="boot-load" aria-busy="true"><div class="logo">turn<b>o</b></div><div class="spinner"></div></div></div>
 <noscript>
   <h1>Turno — evidencia dochádzky a zmien</h1>
   <p>Turno je jednoduchá evidencia dochádzky pre malé prevádzky — kaviarne, dielne,
@@ -703,6 +710,30 @@ function setLang(code){
   }catch(e){}
 }
 
+/* Adresa appky bez suboru a parametrov (napr. https://turno.sk/) — sem sa
+   vracia Supabase po potvrdeni e-mailu, Google prihlaseni aj obnove hesla. */
+function appBase(){ return location.origin + location.pathname.replace(/[^/]*$/,''); }
+/* Pozyvaci kod si odlozime pred odchodom na Google — inak by sa po
+   presmerovani spat stratil (Google vrati len na redirectTo bez ?join=). */
+const PENDING_JOIN_KEY = 'turno_pending_join';
+/* Chyby zo Supabase Auth prelozime na vetu pre cloveka. Kody su z GoTrue
+   (error.code), starsie verzie posielaju len message — preto aj regexy. */
+function authErr(e){
+  const code = String((e&&e.code)||'');
+  const msg  = String((e&&(e.message||e.error_description))||'');
+  const st   = +(e&&e.status)||0;
+  if(!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(msg)) return t('errOffline');
+  if(code==='invalid_credentials' || /invalid login credentials/i.test(msg)) return t('errBadLogin');
+  if(code==='email_not_confirmed' || /email not confirmed/i.test(msg)) return t('errNotConfirmed');
+  if(st===429 || /rate.?limit|too many|security purposes/i.test(code+' '+msg)) return t('errTooMany');
+  if(code==='user_already_exists' || code==='email_exists' || /already (registered|been registered)/i.test(msg)) return t('errUserExists');
+  if(code==='weak_password' || /password should|weak password/i.test(msg)) return t('errWeakPass');
+  if(code==='same_password' || /different from the old/i.test(msg)) return t('errSamePass');
+  if(code==='email_address_invalid' || code==='validation_failed' || /invalid.*email|email.*invalid|unable to validate email/i.test(msg)) return t('errBadEmail');
+  if(code==='otp_expired' || /expired|invalid.*(token|link)/i.test(msg)) return t('resetExpired');
+  return t('errGeneric');
+}
+
 /* ---------------- state ---------------- */
 /* Kluc, pod ktorym drzime prihlasovaci kod zamestnanca v localStorage,
    aby ho refresh / potiahnutie zhora neodhlasilo (viz boot() a signin-emp). */
@@ -766,7 +797,14 @@ const S = {
   scannerOpen:false,     // skener otvoreny ako okno nad bezne prihlasenou appkou (Dnes/Nastavenia)
   scannerMode:'both',    // 'both' | 'qr' | 'tvar' — ktore rozpoznavanie bezi v tomto skeneri
   theme:'dark',          // 'dark' | 'light' — len na tomto zariadeni (localStorage), nie v DB
-  landing:true           // ukaz najprv marketingovu uvodnu stranku, nie rovno prihlasenie
+  landing:true,          // ukaz najprv marketingovu uvodnu stranku, nie rovno prihlasenie
+  loginErrCode:null,     // 'not_confirmed' -> pod chybou ukazeme "poslat potvrdenie znova"
+  forgotSent:false,      // obnova hesla: stav "e-mail odoslany" (ukazuje sa VZDY, aj ked ucet neexistuje)
+  recovery:false,        // prisiel z odkazu na obnovu hesla -> formular na nove heslo
+  onboarding:false,      // novy ucet (napr. cez Google) s pozyvacim kodom -> vyber: firma alebo zamestnanec
+  userEmail:'',          // e-mail prihlaseneho majitela (sekcia Ucet)
+  authProviders:[],      // ['email'] / ['google'] / oboje
+  loading:false          // prebieha nacitanie dat po prihlaseni
 };
 /* Ak preklad chyba v aktualnom jazyku (napr. novy kluc este nie je
    prelozeny do vsetkych 9 jazykov), padneme na anglictinu a az potom
@@ -1146,37 +1184,69 @@ const DB = {
     if(!LIVE) throw new Error('demo');
     const {data,error} = await sb.auth.signInWithPassword({email,password});
     if(error) throw error;
-    S.ownerId = data.user && data.user.id;
-    S.isAdmin = ((data.user && data.user.email)||'').toLowerCase()===ADMIN_EMAIL;
+    rememberUser(data.user);
     return data.user;
   },
   async signUp(email,password){
     if(!LIVE) throw new Error('demo');
     const {data,error} = await sb.auth.signUp({email,password,
-      options:{emailRedirectTo: location.href}});
+      options:{emailRedirectTo: appBase()+'?lang='+S.lang}});
     if(error) throw error;
     return data.user;
   },
   async signInGoogle(){
     if(!LIVE) throw new Error('demo');
+    try{
+      if(S.joinCode) localStorage.setItem(PENDING_JOIN_KEY, S.joinCode);
+    }catch(e){}
     const {error} = await sb.auth.signInWithOAuth({
       provider:'google',
-      options:{redirectTo: location.origin + location.pathname}
+      options:{redirectTo: appBase()+'?lang='+S.lang}
     });
     if(error) throw error;
     /* Prehliadac po tomto hned odide na Google — nic dalsie tu uz nedobehne. */
+  },
+  /* Obnova hesla: Supabase posle e-mail s odkazom na /reset-hesla/.
+     Chybu (napr. neexistujuci e-mail) zamerne neukazujeme — nech sa nedaju
+     zistovat, ktore e-maily maju ucet. Vynimka: siet a prilis vela pokusov. */
+  async resetPassword(email){
+    if(!LIVE) throw new Error('demo');
+    const {error} = await sb.auth.resetPasswordForEmail(email,{redirectTo: appBase()+'reset-hesla/?lang='+S.lang});
+    if(error && (error.status===429 || !navigator.onLine)) throw error;
+  },
+  async updatePassword(pw){
+    const {error} = await sb.auth.updateUser({password:pw});
+    if(error) throw error;
+  },
+  async updateEmail(email){
+    const {error} = await sb.auth.updateUser({email},{emailRedirectTo: appBase()+'?lang='+S.lang});
+    if(error) throw error;
+  },
+  /* Overenie sucasneho hesla pred zmenou (updateUser by ho inak nepytal). */
+  async verifyPassword(email,pw){
+    const {error} = await sb.auth.signInWithPassword({email,password:pw});
+    if(error) throw error;
+  },
+  async resendConfirm(email){
+    const {error} = await sb.auth.resend({type:'signup', email, options:{emailRedirectTo: appBase()+'?lang='+S.lang}});
+    if(error) throw error;
+  },
+  async deleteFirm(confirmEmail){
+    await sbop(()=>sb.rpc('zmaz_moju_firmu',{p_potvrdenie:confirmEmail}));
   },
   async signOut(){ if(LIVE&&sb) await sb.auth.signOut(); },
   async session(){
     if(!LIVE||!sb) return null;
     const {data}=await sb.auth.getSession();
-    if(data.session&&data.session.user){
-      S.ownerId=data.session.user.id;
-      S.isAdmin=(data.session.user.email||'').toLowerCase()===ADMIN_EMAIL;
-    }
+    if(data.session&&data.session.user) rememberUser(data.session.user);
     return data.session;
   },
 
+  /* Aktivni aj archivovani jednym dotazom (rozdelime az v appke). */
+  async loadAllEmployees(){
+    if(!LIVE) return MEM.employees.slice();
+    return sbop(()=>sb.from('employees').select('*').order('name'));
+  },
   async loadEmployees(){
     if(!LIVE) return MEM.employees.filter(e=>!e.removed_at);
     return sbop(()=>sb.from('employees').select('*').is('removed_at',null).order('name'));
@@ -1313,10 +1383,11 @@ const DB = {
     return row;
   },
   /* --- nastavenie, kto zapisuje prichody a pozyvaci kod pre novych ludi --- */
-  async loadSettings(){
+  async loadSettings(create=true){
     if(!LIVE) return {punch_mode: MEM.settings.punch_mode, invite_code: MEM.settings.invite_code, people_limit: MEM.settings.people_limit, platne_do: null, typ_predplatneho: 'mesacne', geo_on:false, geo_radius:100, qr_token:'DEMO', station_token:'DEMO'};
     const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token').maybeSingle());
     if(!data){
+      if(!create) return null;
       // prvy start: zaloz riadok s predvolenym nastavenim (pozyvaci kod si databaza vygeneruje sama)
       const payload = S.ownerId ? {owner_id:S.ownerId, punch_mode:'owner'} : {punch_mode:'owner'};
       const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token').single());
@@ -1528,6 +1599,43 @@ const DB = {
   }
 };
 
+function rememberUser(u){
+  if(!u) return;
+  S.ownerId = u.id;
+  S.userEmail = u.email || '';
+  S.isAdmin = (u.email||'').toLowerCase()===ADMIN_EMAIL;
+  const prov = (u.app_metadata && u.app_metadata.providers) || [];
+  S.authProviders = prov.length ? prov : ['email'];
+  S.obName = (u.user_metadata && (u.user_metadata.full_name || u.user_metadata.name)) || '';
+}
+
+/* Vsetky data majitela naraz (paralelne) — predtym 6 dotazov po jednom
+   a ten isty kod skopirovany v boot(), prihlaseni aj deme.
+   Vrati 'onboarding', ak ucet este nema firmu a caka ho volba (pozyvaci kod). */
+async function loadOwnerData(){
+  let pendingJoin=null;
+  try{ pendingJoin=localStorage.getItem(PENDING_JOIN_KEY); }catch(e){}
+  let st = await DB.loadSettings(false);
+  if(!st){
+    if(pendingJoin && LIVE){ S.onboarding=true; S.joinCode=pendingJoin; return 'onboarding'; }
+    st = await DB.loadSettings(true);
+  }
+  applySettings(st);
+  const [emps, shifts, notes, pays] = await Promise.all([
+    DB.loadAllEmployees(),
+    DB.loadShifts(),
+    DB.loadNotes().catch(()=>[]),
+    DB.loadPayments().catch(()=>[])
+  ]);
+  S.employees = emps.filter(e=>!e.removed_at);
+  S.archivedEmployees = emps.filter(e=>e.removed_at);
+  S.shifts = shifts || [];
+  S.notes = notes || [];
+  S.payments = pays || [];
+  S.role='owner';
+  return 'ok';
+}
+
 /* ---------------- demo dataset ---------------- */
 const MEM = {employees:[],shifts:[],notes:[
   {id:'n1',title:'Múka 25kg',details:'pre pekáreň, objednať do stredy',price:18.50,done:false,created_at:new Date(Date.now()-2*86400000).toISOString()},
@@ -1629,6 +1737,9 @@ const modalHost=document.getElementById('modal');
 function render(){
   if(S.stationToken){ root.innerHTML=viewStation(false); return; }
   if(S.scannerOpen){ root.innerHTML=viewStation(true); return; }
+  if(S.recovery){ root.innerHTML=viewResetPassword(); return; }
+  if(S.loading && !S.role){ root.innerHTML=`<div class="boot-load" aria-busy="true"><div class="logo">turn<b>o</b></div><div class="spinner"></div></div>`; return; }
+  if(S.onboarding){ root.innerHTML=viewOnboarding(); return; }
   if(!S.role){ root.innerHTML = S.landing ? viewLanding() : viewLogin(); return; }
   setTimeout(()=>{ if(S.showQR && S.view==='settings') drawQR(); },0);
   const st = subState();
@@ -1701,6 +1812,7 @@ function viewLanding(){
 function viewLogin(){
   let body;
   if(S.loginTab==='join')        body=viewJoin();
+  else if(S.loginTab==='forgot') body=viewForgot();
   else if(S.loginTab==='owner-signup') body=viewOwnerSignup();
   else if(S.loginTab==='employee')     body=viewEmployeeLogin();
   else                                  body=viewOwnerLogin();
@@ -1739,8 +1851,10 @@ function viewOwnerLogin(){
       <div><label>${t('password')}</label>
         <input id="li-pass" type="password" autocomplete="current-password" style="padding:15px"></div>
     </div>
-    <div class="err">${esc(S.loginErr)}</div>
+    <div class="err" role="alert">${esc(S.loginErr)}</div>
+    ${S.loginErrCode==='not_confirmed'?`<button class="linkish" data-act="resend-confirm">${t('resendConfirm')}</button>`:''}
     <button class="btn" style="padding:18px;font-size:17px" data-act="signin-owner">${t('signin')}</button>
+    ${LIVE ? `<button class="linkish" data-act="ltab" data-v="forgot">${t('forgotPass')}</button>` : ''}
     ${LIVE ? `<button class="btn ghost" style="padding:18px;font-size:17px" data-act="signin-google">${t('signInGoogle')}</button>` : ''}
     ${LIVE ? `<button class="linkish" data-act="ltab" data-v="owner-signup">${t('noAccountYet')}</button>`
            : `<button class="btn ghost" data-act="demo">${t('demoEnter')}</button>`}
@@ -1776,6 +1890,106 @@ function viewEmployeeLogin(){
     <button class="btn" style="padding:18px;font-size:17px" data-act="signin-emp">${t('enter')}</button>
     <button class="linkish" data-act="ltab" data-v="owner">${t('imOwner')}</button>`;
 }
+/* Zabudnute heslo. Po odoslani ukazeme VZDY rovnaku hlasku — aj ked taky
+   ucet neexistuje — aby sa cez tento formular nedalo zistit, kto ma ucet. */
+function viewForgot(){
+  if(S.forgotSent){
+    return `<div class="fg"><p class="help" style="text-align:center;font-size:15px;margin:6px 0 0" data-test="forgot-sent">${t('forgotSent')}</p></div>
+      <button class="btn" style="padding:18px;font-size:17px" data-act="ltab" data-v="owner">${t('backToSignin')}</button>`;
+  }
+  return `
+    <div class="fg">
+      <p class="help" style="margin:0">${t('forgotHint')}</p>
+      <div><label for="fp-email">${t('email')}</label>
+        <input id="fp-email" type="email" autocomplete="username" inputmode="email" style="padding:15px"></div>
+    </div>
+    <div class="err" role="alert">${esc(S.loginErr)}</div>
+    <button class="btn" style="padding:18px;font-size:17px" data-act="forgot-send">${t('forgotSend')}</button>
+    <button class="linkish" data-act="ltab" data-v="owner">${t('backToSignin')}</button>`;
+}
+/* Prisiel z e-mailu "obnova hesla" — Supabase uz vytvoril docasnu session
+   (udalost PASSWORD_RECOVERY), staci zadat nove heslo. */
+function viewResetPassword(){
+  return `<div class="login">
+    <div><div class="logo">turn<b>o</b></div><div class="tag">${t('resetTitle')}</div></div>
+    <div class="fg">
+      <p class="help" style="margin:0">${t('resetHint')}</p>
+      <div><label for="rp-1">${t('newPass')}</label><input id="rp-1" type="password" autocomplete="new-password" minlength="8" style="padding:15px"></div>
+      <div><label for="rp-2">${t('newPass2')}</label><input id="rp-2" type="password" autocomplete="new-password" minlength="8" style="padding:15px"></div>
+    </div>
+    <div class="err" role="alert">${esc(S.loginErr)}</div>
+    <button class="btn" style="padding:18px;font-size:17px" data-act="reset-save">${t('resetSave')}</button>
+    <button class="linkish" data-act="reset-cancel">${t('backToSignin')}</button>
+  </div>`;
+}
+/* Novy ucet (typicky cez Google), ktory prisiel s pozyvacim odkazom:
+   bud si zalozi vlastnu firmu, alebo sa prida ako zamestnanec. */
+function viewOnboarding(){
+  return `<div class="login">
+    <div><div class="logo">turn<b>o</b></div><div class="tag">${t('obTitle')}</div></div>
+    <p class="help" style="margin:0">${t('obHint')}</p>
+    <div class="panel">
+      <div class="eyebrow" style="margin-bottom:6px">${t('obJoin')}</div>
+      <p class="help" style="margin:0 0 10px">${t('obJoinHint')}</p>
+      <label for="ob-name">${t('obJoinName')}</label>
+      <input id="ob-name" autocomplete="name" style="padding:15px;margin-bottom:10px" value="${esc(S.obName||'')}">
+      <button class="btn" style="width:100%" data-act="ob-join">${t('obJoin')}</button>
+    </div>
+    <div class="panel">
+      <div class="eyebrow" style="margin-bottom:6px">${t('obCreate')}</div>
+      <p class="help" style="margin:0 0 10px">${t('obCreateHint')}</p>
+      <button class="btn ghost" style="width:100%" data-act="ob-create">${t('obCreate')}</button>
+    </div>
+    <div class="err" role="alert">${esc(S.loginErr)}</div>
+    <button class="linkish" data-act="signout">${t('signoutBtn')}</button>
+  </div>`;
+}
+/* Sekcia Ucet v Nastaveniach: e-mail, heslo, odhlasenie, zmazanie (GDPR). */
+function accountPanel(){
+  if(!LIVE) return '';
+  const google = S.authProviders.indexOf('google')>=0;
+  const hasPass = S.authProviders.indexOf('email')>=0;
+  return `<div class="panel" style="margin-bottom:18px" id="acc-panel">
+    <div class="eyebrow" style="margin-bottom:10px">${t('accTitle')}</div>
+    <div class="paygrid" style="margin-bottom:14px">
+      <span>${t('accEmail')}</span><b data-test="acc-email">${esc(S.userEmail||'—')}</b>
+      ${google?`<span></span><b class="dim" style="font-weight:400">${t('googleAccount')}</b>`:''}
+    </div>
+    <details class="acc-det"><summary>${t('accChangeEmail')}</summary>
+      <div class="fg" style="margin-top:10px">
+        <div><label for="acc-new-email">${t('accNewEmail')}</label><input id="acc-new-email" type="email" inputmode="email" autocomplete="email"></div>
+        <button class="btn" data-act="acc-email">${t('save')}</button>
+      </div>
+    </details>
+    <details class="acc-det"><summary>${hasPass?t('accChangePass'):t('accSetPass')}</summary>
+      <div class="fg" style="margin-top:10px">
+        ${hasPass?`<div><label for="acc-cur">${t('accCurPass')}</label><input id="acc-cur" type="password" autocomplete="current-password"></div>`
+                 :`<p class="help" style="margin:0">${t('accSetPassHint')}</p>`}
+        <div><label for="acc-p1">${t('newPass')}</label><input id="acc-p1" type="password" autocomplete="new-password" minlength="8"></div>
+        <div><label for="acc-p2">${t('newPass2')}</label><input id="acc-p2" type="password" autocomplete="new-password" minlength="8"></div>
+        <button class="btn" data-act="acc-pass">${t('save')}</button>
+      </div>
+    </details>
+    <div class="support-row" style="margin-top:14px">
+      <button class="btn ghost" data-act="signout">${t('signoutBtn')}</button>
+      <button class="btn danger" style="padding:12px" data-act="acc-delete-open">${t('accDelete')}</button>
+    </div>
+  </div>`;
+}
+function accDeleteModalBody(){
+  return `<div class="scrim" data-act="scrim"><div class="sheet">
+    <div class="sheet-head"><h3>${t('accDeleteTitle')}</h3>
+      <button class="sheet-x" data-act="close" aria-label="${t('cancel')}">✕</button></div>
+    <p class="help" style="margin:0 0 12px">${t('accDeleteBody')}</p>
+    <label for="acc-del-email">${t('accDeleteType')}</label>
+    <input id="acc-del-email" type="email" autocomplete="off" inputmode="email" style="padding:14px">
+    <div class="sheet-act">
+      <button class="btn ghost" data-act="close">${t('cancel')}</button>
+      <button class="btn danger" style="padding:14px" data-act="acc-delete-confirm">${t('accDeleteBtn')}</button>
+    </div>
+  </div></div>`;
+}
+
 /* Novy clovek prisiel cez odkaz s pozyvacim kodom — staci meno, ziadny
    kod pisat nemusi, ten dostane az po pripojeni. */
 function viewJoin(){
@@ -2629,7 +2843,7 @@ function viewSettings(){
       <button data-act="theme" data-v="light" aria-pressed="${S.theme==='light'}">${t('themeToLight')}</button>
     </div>
   </div>`;
-  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+mode+geo+qr+station+theme;
+  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+mode+geo+qr+station+theme+accountPanel();
 }
 /* ---------- platobne udaje pre vlastnika ---------- */
 /* Zamestnanec toto NIKDY nevidi — predplatne neplati on a emp_me mu ani
@@ -3655,7 +3869,8 @@ document.addEventListener('keydown',ev=>{
 /* ============================================================
    EVENTS
    ============================================================ */
-const RO_ALLOWED = ['close','scrim','copy-iban','copy-invite','detail','install-app','lang',
+const RO_ALLOWED = ['forgot-send','reset-save','reset-cancel','resend-confirm','acc-delete-open','acc-delete-confirm','acc-email','acc-pass','ob-create','ob-join',
+  'close','scrim','copy-iban','copy-invite','detail','install-app','lang',
   'ltab','month','pay-plan','pickday','plan-month','plan-pick','mine-month','mine-pick','show-pricing','signout','view',
   'signin-owner','signin-emp','signup-owner','do-join','demo',
   'qr-toggle','qr-copy','qr-print','my-qr','theme-toggle','theme','landing-go','back-landing','geo-enable','signin-google','pay-history'];
@@ -3672,7 +3887,116 @@ document.addEventListener('click',async ev=>{
 
   switch(a){
     case 'lang': setLang(el.dataset.v); render(); break;
-    case 'ltab': S.loginTab=el.dataset.v; S.loginErr=''; S.signupDone=false; render(); break;
+    case 'ltab': S.loginTab=el.dataset.v; S.loginErr=''; S.loginErrCode=null; S.signupDone=false; S.forgotSent=false; render(); break;
+    case 'forgot-send': {
+      const email=((document.getElementById('fp-email')||{}).value||'').trim();
+      if(!email){ S.loginErr=t('errEmailRequired'); render(); break; }
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ S.loginErr=t('errBadEmail'); render(); break; }
+      el.disabled=true;
+      try{ await DB.resetPassword(email); S.forgotSent=true; S.loginErr=''; }
+      catch(e){ S.loginErr=authErr(e); }
+      render(); break;
+    }
+    case 'reset-save': {
+      const p1=(document.getElementById('rp-1')||{}).value||'';
+      const p2=(document.getElementById('rp-2')||{}).value||'';
+      if(p1.length<8){ S.loginErr=t('passTooShort'); render(); break; }
+      if(p1!==p2){ S.loginErr=t('passMismatch'); render(); break; }
+      el.disabled=true;
+      try{
+        await DB.updatePassword(p1);
+        S.recovery=false; S.loginErr='';
+        try{ const u=new URL(location.href); u.searchParams.delete('reset'); history.replaceState(null,'',u.pathname+u.search); }catch(e){}
+        await DB.session();
+        S.loading=true; render();
+        await loadOwnerData();
+        S.loading=false; render(); toastLong(t('resetDone'));
+      }catch(e){ el.disabled=false; S.loading=false; S.loginErr=authErr(e); render(); }
+      break;
+    }
+    case 'reset-cancel': {
+      S.recovery=false; S.loginErr='';
+      await DB.signOut(); S.role=null; S.landing=false; S.loginTab='owner';
+      try{ history.replaceState(null,'',location.pathname); }catch(e){}
+      render(); break;
+    }
+    case 'resend-confirm': {
+      const email=((document.getElementById('li-email')||{}).value||S.lastLoginEmail||'').trim();
+      if(!email){ S.loginErr=t('errEmailRequired'); render(); break; }
+      try{ await DB.resendConfirm(email); toastLong(t('resendDone')); S.loginErrCode=null; S.loginErr=''; }
+      catch(e){ S.loginErr=authErr(e); }
+      render(); break;
+    }
+    case 'ob-create': {
+      el.disabled=true;
+      try{
+        try{ localStorage.removeItem(PENDING_JOIN_KEY); }catch(e){}
+        S.onboarding=false; S.joinCode=null; clearJoinFromUrl();
+        S.loading=true; render();
+        await loadOwnerData();
+      }catch(e){ dbErr(e); }
+      S.loading=false; render(); break;
+    }
+    case 'ob-join': {
+      const name=((document.getElementById('ob-name')||{}).value||'').trim();
+      if(name.length<2){ S.loginErr=t('nameRequired'); render(); break; }
+      el.disabled=true;
+      try{
+        const res=await DB.selfRegister(S.joinCode, name);
+        if(!res||!res.access_code) throw new Error('invalid invite');
+        try{ localStorage.removeItem(PENDING_JOIN_KEY); }catch(e){}
+        /* zamestnanec Supabase ucet nepotrebuje — prihlasime ho kodom */
+        await DB.signOut();
+        S.onboarding=false; S.ownerId=null; S.isAdmin=false;
+        await enterEmployee(res.access_code);
+        clearJoinFromUrl();
+        toastLong(t('codeLbl')+': '+res.access_code);
+      }catch(err){
+        el.disabled=false;
+        const msg=(err&&err.message)||'';
+        S.loginErr = /limit_reached/i.test(msg) ? t('joinLimitReached') : t('joinBadCode');
+        render();
+      }
+      break;
+    }
+    case 'acc-email': {
+      const email=((document.getElementById('acc-new-email')||{}).value||'').trim();
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ toast(t('errBadEmail')); break; }
+      el.disabled=true;
+      try{ await DB.updateEmail(email); toastLong(t('accEmailSent')); }
+      catch(e){ toastLong(authErr(e)); }
+      el.disabled=false; break;
+    }
+    case 'acc-pass': {
+      const cur=(document.getElementById('acc-cur')||{}).value;
+      const p1=(document.getElementById('acc-p1')||{}).value||'';
+      const p2=(document.getElementById('acc-p2')||{}).value||'';
+      if(p1.length<8){ toast(t('passTooShort')); break; }
+      if(p1!==p2){ toast(t('passMismatch')); break; }
+      el.disabled=true;
+      try{
+        if(cur!==undefined) await DB.verifyPassword(S.userEmail, cur);
+        await DB.updatePassword(p1);
+        if(S.authProviders.indexOf('email')<0) S.authProviders.push('email');
+        toast(t('accPassChanged')); render();
+      }catch(e){ el.disabled=false; toastLong(authErr(e)); }
+      break;
+    }
+    case 'acc-delete-open': openModal(accDeleteModalBody()); break;
+    case 'acc-delete-confirm': {
+      const typed=((document.getElementById('acc-del-email')||{}).value||'').trim();
+      if(typed.toLowerCase()!==(S.userEmail||'').toLowerCase()){ toast(t('accDeleteWrong')); break; }
+      el.disabled=true;
+      try{
+        await DB.deleteFirm(typed);
+        closeModal();
+        try{ await DB.signOut(); }catch(e){}
+        Object.assign(S,{role:null, me:null, employees:[], archivedEmployees:[], shifts:[], notes:[], payments:[],
+          landing:true, loginTab:'owner', platneDo:null, userEmail:''});
+        render(); toastLong(t('accDeleted'));
+      }catch(e){ el.disabled=false; dbErr(e); }
+      break;
+    }
     case 'install-app': {
       if(S.installPrompt){
         S.installPrompt.prompt();
@@ -3904,29 +4228,34 @@ document.addEventListener('click',async ev=>{
     }
 
     case 'demo': {
-      seedDemo(); S.employees=await DB.loadEmployees(); S.archivedEmployees=await DB.loadArchivedEmployees(); S.shifts=await DB.loadShifts(); S.notes=await DB.loadNotes();
-      try{ S.payments=await DB.loadPayments(); }catch(e){ S.payments=[]; }
-      const st=await DB.loadSettings(); applySettings(st);
-      S.role='owner'; S.view='today'; render(); break;
+      seedDemo(); await loadOwnerData();
+      S.view='today'; render(); break;
     }
 
     case 'signin-google': {
       if(!LIVE){ S.loginErr=t('demoNote'); render(); return; }
       try{ await DB.signInGoogle(); }
-      catch(e){ S.loginErr=t('badLogin'); render(); }
+      catch(e){ S.loginErr=authErr(e); render(); }
       break;
     }
     case 'signin-owner': {
       const email=(document.getElementById('li-email').value||'').trim();
       const pass=document.getElementById('li-pass').value||'';
       if(!LIVE){ S.loginErr=t('demoNote'); render(); return; }
+      if(!email||!pass){ S.loginErr=t('errBadLogin'); render(); return; }
+      if(el.disabled) break;
+      el.disabled=true; S.lastLoginEmail=email;
       try{
         await DB.signIn(email,pass);
-        S.employees=await DB.loadEmployees(); try{ S.archivedEmployees=await DB.loadArchivedEmployees(); }catch(e){ S.archivedEmployees=[]; } S.shifts=await DB.loadShifts(); try{ S.notes=await DB.loadNotes(); }catch(e){}
-        try{ S.payments=await DB.loadPayments(); }catch(e){ S.payments=[]; }
-        try{ const st=await DB.loadSettings(); applySettings(st); }catch(e){}
-        S.role='owner'; S.loginErr=''; render();
-      }catch(e){ S.loginErr=t('badLogin'); render(); }
+      }catch(e){
+        S.loginErr=authErr(e);
+        S.loginErrCode = (e&&(e.code==='email_not_confirmed'||/not confirmed/i.test(e.message||''))) ? 'not_confirmed' : null;
+        render(); break;
+      }
+      S.loginErr=''; S.loginErrCode=null; S.loading=true; render();
+      try{ await loadOwnerData(); }
+      catch(e){ dbErr(e); }
+      S.loading=false; render();
       break;
     }
     case 'signup-owner': {
@@ -3934,15 +4263,17 @@ document.addEventListener('click',async ev=>{
       const p1=document.getElementById('su-pass').value||'';
       const p2=document.getElementById('su-pass2').value||'';
       if(!LIVE){ S.loginErr=t('demoNote'); render(); return; }
-      if(!email){ S.loginErr=t('badLogin'); render(); return; }
-      if(p1.length<6){ S.loginErr=t('passTooShort'); render(); return; }
+      if(!email){ S.loginErr=t('errEmailRequired'); render(); return; }
+      if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){ S.loginErr=t('errBadEmail'); render(); return; }
+      if(p1.length<8){ S.loginErr=t('passTooShort'); render(); return; }
       if(p1!==p2){ S.loginErr=t('passMismatch'); render(); return; }
       el.disabled=true;
       try{
         await DB.signUp(email,p1);
         S.signupDone=true; S.loginErr=''; render();
       }catch(err){
-        S.loginErr = (err&&err.message) || t('badLogin');
+        el.disabled=false;
+        S.loginErr = authErr(err);
         render();
       }
       break;
@@ -3954,20 +4285,10 @@ document.addEventListener('click',async ev=>{
       try{
         const res=await DB.selfRegister(S.joinCode, name);
         if(!res || !res.access_code){ S.loginErr=t('joinBadCode'); render(); return; }
-        let me=null;
-        try{ me=await DB.employeeByCode(res.access_code); }catch(e2){}
-        if(!me) me={id:res.id, name:res.name, hourly_rate:0, access_code:res.access_code};
-        try{ S.shifts=await DB.employeeShifts(res.access_code); }catch(e2){ S.shifts=[]; }
-        S.employees=[me]; S.me=me; S.myCode=res.access_code; S.platneDo=me.platne_do||null;
-        S.geoOn=!!me.geo_on; S.geoRadius=me.geo_radius||100;
-        S.geoLat=me.geo_lat===null?null:Number(me.geo_lat); S.geoLon=me.geo_lon===null?null:Number(me.geo_lon);
-        S.geoMode=me.geo_mode==='polygon'?'polygon':'circle';
-        S.geoPolygon=Array.isArray(me.geo_polygon)?me.geo_polygon:null;
-        S.role='employee'; S.loginErr='';
-        try{ localStorage.setItem(EMP_CODE_KEY, res.access_code); }catch(e){}
         clearJoinFromUrl();
-        render();
-        ensureGeoPermission();
+        const ok=await enterEmployee(res.access_code);
+        if(!ok){ S.employees=[]; S.loginErr=t('joinBadCode'); render(); return; }
+        toastLong(t('codeLbl')+': '+res.access_code);
       }catch(err){
         const msg=(err&&err.message)||'';
         S.loginErr = /limit_reached/i.test(msg) ? t('joinLimitReached') : t('joinBadCode');
@@ -4139,22 +4460,18 @@ document.addEventListener('click',async ev=>{
     }
     case 'signin-emp': {
       const code=(document.getElementById('li-code').value||'').trim();
-      let me=null;
-      try{ me=await DB.employeeByCode(code); }catch(e){ console.warn(e); }
-      if(!me){ S.loginErr=t('badCode'); render(); return; }
-      try{ S.shifts=await DB.employeeShifts(code); }catch(e){ S.shifts=[]; }
-      if(!LIVE){ try{ S.punchMode=(await DB.loadSettings()).punch_mode||'owner'; }catch(e){} }
-      S.employees=[me]; S.me=me; S.myCode=code; S.platneDo=me.platne_do||null;
-      S.geoOn=!!me.geo_on; S.geoRadius=me.geo_radius||100;
-      S.geoLat=me.geo_lat===null?null:Number(me.geo_lat); S.geoLon=me.geo_lon===null?null:Number(me.geo_lon);
-      S.geoMode=me.geo_mode==='polygon'?'polygon':'circle';
-      S.geoPolygon=Array.isArray(me.geo_polygon)?me.geo_polygon:null;
-      S.role='employee'; S.loginErr='';
-      try{ localStorage.setItem(EMP_CODE_KEY, code); }catch(e){}
-      render(); ensureGeoPermission(); break;
+      if(el.disabled) break;
+      el.disabled=true;
+      let ok=false;
+      try{ ok=await enterEmployee(code); }
+      catch(e){ S.loginErr=/too_many/i.test(String(e&&e.message))?t('errTooMany'):(!navigator.onLine?t('errOffline'):t('badCode')); el.disabled=false; render(); break; }
+      if(!ok){ S.loginErr=t('badCode'); el.disabled=false; render(); }
+      break;
     }
     case 'signout':
       await DB.signOut(); S.role=null; S.me=null; S.loginErr=''; S.platneDo=null; S.landing=true; S.loginTab='owner';
+      S.onboarding=false; S.recovery=false; S.userEmail=''; S.isAdmin=false;
+      try{ localStorage.removeItem(PENDING_JOIN_KEY); }catch(e){}
       S.scannerOpen=false;
       try{ localStorage.removeItem(EMP_CODE_KEY); }catch(e){}
       render(); break;
@@ -4452,6 +4769,27 @@ document.addEventListener('change',async ev=>{
   }
 });
 
+/* Prihlasenie zamestnanca kodom — spolocne pre formular, pozvanku aj obnovu po refreshi.
+   Vrati false, ked kod neplati. Chybu siete necha vyletiet (volajuci rozhodne). */
+async function enterEmployee(code){
+  const me=await DB.employeeByCode(code);
+  if(!me) return false;
+  let shifts=[];
+  try{ shifts=await DB.employeeShifts(code); }catch(e){ shifts=[]; }
+  if(!LIVE){ try{ S.punchMode=(await DB.loadSettings()).punch_mode||'owner'; }catch(e){} }
+  S.shifts=shifts;
+  S.employees=[me]; S.me=me; S.myCode=code; S.platneDo=me.platne_do||null;
+  S.geoOn=!!me.geo_on; S.geoRadius=me.geo_radius||100;
+  S.geoLat=(me.geo_lat===null||me.geo_lat===undefined)?null:Number(me.geo_lat);
+  S.geoLon=(me.geo_lon===null||me.geo_lon===undefined)?null:Number(me.geo_lon);
+  S.geoMode=me.geo_mode==='polygon'?'polygon':'circle';
+  S.geoPolygon=Array.isArray(me.geo_polygon)?me.geo_polygon:null;
+  S.role='employee'; S.loginErr='';
+  try{ localStorage.setItem(EMP_CODE_KEY, code); }catch(e){}
+  render(); ensureGeoPermission();
+  return true;
+}
+
 /* ---------- live tick: hodiny bežiacich zmien + hodiny v hlavičke ---------- */
 setInterval(()=>{
   const c=document.getElementById('liveclock');
@@ -4482,37 +4820,35 @@ setInterval(()=>{
   if(jc){ S.joinCode=jc; S.loginTab='join'; S.landing=false; }
   S.qrScanned=qrFromUrl();
   if(S.qrScanned){ S.loginTab='employee'; S.landing=false; clearQrFromUrl(); }
+  /* Odkaz z e-mailu "obnova hesla" (cez /reset-hesla/ -> ?reset=1). */
+  try{ if(new URLSearchParams(location.search).get('reset')) S.recovery=true; }catch(e){}
+  if(LIVE && sb){
+    sb.auth.onAuthStateChange((event)=>{
+      if(event==='PASSWORD_RECOVERY'){ S.recovery=true; render(); }
+    });
+  }
   if(LIVE){
+    S.loading=true;
     try{
       const ses=await DB.session();
-      if(ses){
-        S.employees=await DB.loadEmployees();
-        try{ S.archivedEmployees=await DB.loadArchivedEmployees(); }catch(e){ S.archivedEmployees=[]; }
-        S.shifts=await DB.loadShifts();
-        try{ S.notes=await DB.loadNotes(); }catch(e){}
-        try{ S.payments=await DB.loadPayments(); }catch(e){ S.payments=[]; }
-        try{ const st=await DB.loadSettings(); applySettings(st); }catch(e){}
-        S.role='owner';
+      if(ses && !S.recovery){
+        await loadOwnerData();
+      }else if(!ses && S.recovery){
+        /* odkaz uz neplati (pouzity / stary) */
+        S.recovery=false; S.landing=false; S.loginTab='forgot'; S.loginErr=t('resetExpired');
       }
     }catch(e){console.warn(e)}
+    S.loading=false;
     /* Zamestnanec sa neprihlasuje cez Supabase Auth, len kodom, takze DB.session()
        o nom nic nevie. Bez tejto obnovy ho kazdy refresh / potiahnutie zhora
        odhlasi (viz TURNO-stav.md, bod "odhlasovanie po obnoveni stranky"). */
     if(!S.role){
       let savedCode=null;
       try{ savedCode=localStorage.getItem(EMP_CODE_KEY); }catch(e){}
-      if(savedCode){
+      if(savedCode && !S.recovery && !S.onboarding){
         try{
-          const me=await DB.employeeByCode(savedCode);
-          if(me){
-            try{ S.shifts=await DB.employeeShifts(savedCode); }catch(e2){ S.shifts=[]; }
-            S.employees=[me]; S.me=me; S.myCode=savedCode; S.platneDo=me.platne_do||null;
-            S.geoOn=!!me.geo_on; S.geoRadius=me.geo_radius||100;
-            S.geoLat=me.geo_lat===null?null:Number(me.geo_lat); S.geoLon=me.geo_lon===null?null:Number(me.geo_lon);
-            S.geoMode=me.geo_mode==='polygon'?'polygon':'circle';
-            S.geoPolygon=Array.isArray(me.geo_polygon)?me.geo_polygon:null;
-            S.role='employee';
-          }else{
+          const ok=await enterEmployee(savedCode);
+          if(!ok){
             /* kod uz neplati (napr. zamestnanca vlastnik zmazal) */
             try{ localStorage.removeItem(EMP_CODE_KEY); }catch(e2){}
           }

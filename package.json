@@ -1,0 +1,17 @@
+{
+  "name": "turno",
+  "private": true,
+  "description": "Turno – testy (aplikacia samotna je staticky index.html, nepotrebuje build)",
+  "scripts": {
+    "test:migrate": "node tests/migrate.js",
+    "test:seed": "node tests/seed.js",
+    "test:cleanup": "node tests/cleanup.js",
+    "test:boti": "node tests/run-boti.js",
+    "test:i18n": "node tests/i18n-check.js",
+    "serve": "node tests/server.js"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.57.0",
+    "@supabase/supabase-js": "^2.86.0"
+  }
+}
