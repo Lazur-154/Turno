@@ -6,7 +6,7 @@ Všetko ostatné je hotové v kóde na vetve `dokoncenie-turno`. Tieto kroky vy�
 
 ---
 
-## 1. Supabase – URL a presmerovania (2 min)
+## 1. Supabase – URL a presmerovania – ✅ HOTOVÉ 6. 12. (Site URL https://turno.sk, pridané https://turno.sk/** a https://www.turno.sk/**)
 
 Supabase Dashboard → projekt **Pracovne hodiny** → **Authentication → URL Configuration**:
 
@@ -19,7 +19,7 @@ Supabase Dashboard → projekt **Pracovne hodiny** → **Authentication → URL 
 
 Bez toho nebude fungovať reset hesla (`/reset-hesla/`), potvrdenie e-mailu ani návrat z Google.
 
-## 2. Supabase – e-mailové šablóny po slovensky (5 min)
+## 2. Supabase – e-mailové šablóny po slovensky – ⏳ BLOKOVANÉ: Supabase dovolí upraviť šablóny až po nastavení vlastného SMTP (pozri nižšie „Odporúčané“). Vstavaný e-mail posiela len pár správ za hodinu a len na adresy členov tímu projektu.
 
 Supabase → **Authentication → Emails** (záložka *Templates*). Pre každú šablónu: otvor súbor v `supabase/templates/`, skopíruj **celý** obsah a vlož do poľa *Message body (HTML)*:
 
@@ -33,14 +33,14 @@ Ulož každú zvlášť (*Save changes*). Tip: tlačidlom *Send test email* si p
 
 **Odporúčané:** vstavaný Supabase e-mail posiela len pár e-mailov za hodinu a len na adresy členov tímu. Pre ostrú prevádzku nastav vlastné SMTP: **Authentication → Emails → SMTP Settings** (napr. Brevo – mal si ho v pláne; host `smtp-relay.brevo.com`, port 587, login a kľúč z Brevo → *SMTP & API*). Odosielateľ napr. `Turno <noreply@turno.sk>` (doménu treba v Brevo overiť).
 
-## 3. Supabase – bezpečnosť prihlásenia (1 min)
+## 3. Supabase – bezpečnosť prihlásenia – ✅ HOTOVÉ 6. 12. (Confirm email zapnuté, min. heslo 8; ochrana uniknutých hesiel je len na Pro pláne)
 
 **Authentication → Sign In / Providers → Email**:
 - *Confirm email*: **zapnuté**
 - *Minimum password length*: **8**
 - *Leaked password protection* (HaveIBeenPwned): zapni, ak to tvoj plán dovolí (na free pláne to nemusí byť dostupné).
 
-## 4. Google prihlásenie (10–15 min)
+## 4. Google prihlásenie (10–15 min) – ⏳ najprv si zapni dvojstupňové overenie Google účtu (myaccount.google.com → Zabezpečenie → Dvojstupňové overenie); bez neho Google Cloud Console od 22. 9. 2026 nič nedovolí
 
 ### 4a. Google Cloud Console
 1. Choď na https://console.cloud.google.com → vľavo hore vyber/založ projekt (napr. „Turno“).
