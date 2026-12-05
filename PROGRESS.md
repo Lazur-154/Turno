@@ -78,3 +78,11 @@ Navyše: ochrana proti dvojkliku pri píchaní (klient aj server – `pg_advisor
 **Výsledok posledného (3.) kola: 195/195 kontrol OK, 0 kritických, 0 vysokých** – detail a história kôl v `BUGS.md`.
 
 Ďalšie testy: `npm run test:i18n` (preklady), `node tests/layout-check.js` (360 px), `node tests/smoke-auth.js`, `node tests/smoke-pay.js`, `node tests/unit/verify-webhook.test.mjs`.
+
+## Nasadenie na produkciu ✅ (6. 12. 2026, so súhlasom)
+
+- 6 migrácií aplikovaných na `ezdphdwdqyhcgwfoiivj` v poradí 01 → 06, každá prešla. Overené: 3 firmy / 3 ľudia / 40 zmien nedotknuté, pozície prenesené do rol (2 ľudia → 1 rola), všetky firmy majú QR aj stanica token, stĺpec `position` odstránený, 14 plánov.
+- `main` = `dokoncenie-turno` (fast-forward), turno.sk servuje novú verziu (overené), `/reset-hesla/` odpovedá 200.
+- Edge funkcie `whop-webhook` (verify_jwt off) a `whop-checkout` nasadené; bez Whop kľúčov: falošný webhook → 401.
+- Kontrola produkcie: anonym nečíta žiadnu tabuľku (okrem verejného cenníka), `log_login_fail`/`emp_punch`/`emp_start`/`admin_prehlad` nedostupné, neplatná stanica → false, živá stránka na 360 px bez chýb v konzole.
+- Stripe edge funkcie na produkcii ostali (nič ich nevolá) – zmazanie je na tebe (MANUALNE_KROKY §8).

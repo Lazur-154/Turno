@@ -63,7 +63,9 @@ Ulož každú zvlášť (*Save changes*). Tip: tlačidlom *Send test email* si p
 2. Vlož **Client ID** a **Client Secret** z Google → *Save*.
 3. Prepojenie účtov: ak sa niekto zaregistroval e-mailom a heslom a potom klikne „Pokračovať cez Google“ s tým istým (potvrdeným) e-mailom, Supabase účty **automaticky spojí** – nevznikne duplikát. Nič nemusíš zapínať.
 
-## 5. Nasadenie databázových zmien na produkciu
+## 5. Nasadenie databázových zmien na produkciu – ✅ HOTOVÉ 6. 12. 2026
+
+Všetkých 6 migrácií je na produkcii (urobil Claude cez Supabase konektor, overené). Nasledujúci postup platí len pre budúce migrácie.
 
 Migrácie sú v `supabase/migrations/` a sú overené v `turno-test`. Na produkciu ich spusti **v tomto poradí** (Supabase → **SQL Editor** → *New query* → vlož celý obsah súboru → *Run*):
 
@@ -81,11 +83,13 @@ Každý súbor je samostatná transakcia – ak niečo zlyhá, nič sa nezmení 
 
 > ⚠ **Hneď potom** nasaď aj nový `index.html` (bod 6). Stará appka volá funkcie, ktoré sa zmenili (`emp_start`), a stanica potrebuje nový odkaz.
 
-## 6. Nasadenie appky (GitHub Pages)
+## 6. Nasadenie appky (GitHub Pages) – ✅ HOTOVÉ 6. 12. 2026
+
+Vetva `dokoncenie-turno` je zlúčená do `main`, turno.sk beží na novej verzii. Edge funkcie `whop-webhook` a `whop-checkout` sú nasadené na produkcii (bez Whop kľúčov – kým ich nedoplníš (§8), online platba sa v appke neponúka, ostáva bankový prevod).
 
 Appka je na vetve `dokoncenie-turno`. Keď budeš chcieť ísť naostro: na GitHub otvor Pull Request `dokoncenie-turno → main` a zlúč ho (*Merge*). GitHub Pages ju nasadí sám do 1–2 minút. (Ak chceš, urobím to za teba – stačí povedať.)
 
-## 7. Po nasadení – skenovacia stanica
+## 7. Po nasadení – skenovacia stanica (urob TERAZ)
 
 Z bezpečnostných dôvodov má stanica nový, tajný odkaz (iný ako QR plagát na stene). Na zariadení, ktoré slúži ako stanica:
 **Nastavenia → Skenovacia stanica → Otvoriť stanicu** a odkaz si ulož/pripni nanovo. Starý odkaz `?stanica=…` prestane fungovať. QR plagát na stene ostáva platný.
