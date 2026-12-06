@@ -86,3 +86,9 @@ Navyše: ochrana proti dvojkliku pri píchaní (klient aj server – `pg_advisor
 - Edge funkcie `whop-webhook` (verify_jwt off) a `whop-checkout` nasadené; bez Whop kľúčov: falošný webhook → 401.
 - Kontrola produkcie: anonym nečíta žiadnu tabuľku (okrem verejného cenníka), `log_login_fail`/`emp_punch`/`emp_start`/`admin_prehlad` nedostupné, neplatná stanica → false, živá stránka na 360 px bez chýb v konzole.
 - Stripe edge funkcie na produkcii ostali (nič ich nevolá) – zmazanie je na tebe (MANUALNE_KROKY §8).
+
+## Whop naostro – 6. 12. 2026
+- Whop firma, produkt a 14 EUR plánov, webhook (v1) a API kľúč s minimálnymi oprávneniami; Secrets v produkčnom Supabase; `plany.whop_plan_id` vyplnené.
+- Overené: `whop-checkout` z turno.sk vráti platobnú stránku Whop (plán t5_m); Whop „Test webhook“ → 200, podpis overený.
+- Zistené: Whop pripočíta 23 % DPH k cene plánu. Rozhodnutie ostáva na majiteľovi (MANUALNE_KROKY §8).
+- E-maily (Brevo SMTP + SK šablóny): čaká na vytvorenie Brevo účtu majiteľom.

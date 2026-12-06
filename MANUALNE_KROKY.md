@@ -85,7 +85,7 @@ Každý súbor je samostatná transakcia – ak niečo zlyhá, nič sa nezmení 
 
 ## 6. Nasadenie appky (GitHub Pages) – ✅ HOTOVÉ 6. 12. 2026
 
-Vetva `dokoncenie-turno` je zlúčená do `main`, turno.sk beží na novej verzii. Edge funkcie `whop-webhook` a `whop-checkout` sú nasadené na produkcii (bez Whop kľúčov – kým ich nedoplníš (§8), online platba sa v appke neponúka, ostáva bankový prevod).
+Vetva `dokoncenie-turno` je zlúčená do `main`, turno.sk beží na novej verzii. Edge funkcie `whop-webhook` a `whop-checkout` sú nasadené na produkcii a od 6. 12. aj s Whop kľúčmi – online platba v appke funguje (§8).
 
 Appka je na vetve `dokoncenie-turno`. Keď budeš chcieť ísť naostro: na GitHub otvor Pull Request `dokoncenie-turno → main` a zlúč ho (*Merge*). GitHub Pages ju nasadí sám do 1–2 minút. (Ak chceš, urobím to za teba – stačí povedať.)
 
@@ -94,7 +94,16 @@ Appka je na vetve `dokoncenie-turno`. Keď budeš chcieť ísť naostro: na GitH
 Z bezpečnostných dôvodov má stanica nový, tajný odkaz (iný ako QR plagát na stene). Na zariadení, ktoré slúži ako stanica:
 **Nastavenia → Skenovacia stanica → Otvoriť stanicu** a odkaz si ulož/pripni nanovo. Starý odkaz `?stanica=…` prestane fungovať. QR plagát na stene ostáva platný.
 
-## 8. Whop – platby (najprv sandbox, potom naostro)
+## 8. Whop – platby – ✅ OSTRÉ NASTAVENÉ 6. 12. 2026
+
+**Stav:** firma *Turno* (`biz_rCvVWopZrSJwLU`), produkt *Turno predplatné* so 14 plánmi v EUR, webhook *Turno Supabase* (v1, platby + členstvá), API kľúč *Turno checkout* (len prijímanie platieb). V produkčnom Supabase sú nastavené všetky Secrets (`WHOP_API_KEY`, `WHOP_WEBHOOK_SECRET`, `WHOP_API_BASE`, `WHOP_COMPANY_ID`, `APP_URL`) a všetkých 14 `whop_plan_id` v tabuľke `plany`. Overené: checkout z appky vráti platobnú stránku Whop so správnym plánom; testovacia udalosť z Whopu → webhook 200 (podpis overený). Sandbox sa nepoužil.
+
+**Ostáva na tebe:**
+- **Whop → Settings: daňové údaje a overenie účtu** (Whop hlási „Tax details overdue“) – bez toho ti Whop nevyplatí peniaze.
+- **DPH:** Whop k cene pripočítava 23 % DPH (plán za 6 € zákazník zaplatí 7,38 €). Buď to tak nechaj (v appke sú ceny bez DPH), alebo vo Whope prepni ceny na „s DPH“ / zníž ceny plánov.
+- Prvá skutočná platba: odporúčam zaplatiť si najlacnejší plán (t4_m, 1 €) a skontrolovať, že sa v appke predĺži „Platí do“.
+
+Nižšie pôvodný návod (pre prípad, že by si to raz nastavoval odznova):
 
 Kód je hotový tak, že prepnutie test → ostré = **len zmena premenných** a ID plánov. Postup:
 
