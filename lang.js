@@ -1070,3 +1070,40 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     admLimitPrompt:'Neues Personenlimit für {kod}:', admLimitNow:'Aktuell', admBadNumber:'Ungültige Zahl', admLimitDone:'{kod} – Limit {n}'
   });
 })(window.LANGS);
+/* ===== NEPRITOMNOSTI 12/2026 (dovolenka, lekar, PN) ===== */
+(function(L){
+  const add=(c,o)=>Object.assign(L[c],o);
+  add('sk',{
+    npTitle:'Neprítomnosti', npPoziadat:'Požiadať o neprítomnosť', npTyp:'Typ', npTypDovolenka:'Dovolenka', npTypLekar:'Lekár', npTypPn:'PN',
+    npOd:'Od', npDo:'Do', npPoznamka:'Poznámka (nepovinné)', npOdoslat:'Odoslať žiadosť', npOdoslane:'Žiadosť odoslaná',
+    npStavCaka:'Čaká', npStavSchvalena:'Schválená', npStavZamietnuta:'Zamietnutá',
+    npSchvalit:'Schváliť', npZamietnut:'Zamietnuť', npSchvalene:'Schválené', npZamietnute:'Zamietnuté',
+    npCakajuce:'Žiadosti o neprítomnosť', npZostatok:'Zostatok dovolenky', npNarok:'dní nárok/rok', npDni:'dní', npPracDni:'prac. dní',
+    npCerpane:'čerpané', npZiadne:'Zatiaľ žiadne žiadosti.', npMesiac:'Neprítomnosti v mesiaci (dni)',
+    npPravidlo:'Dovolenka sa počíta v pracovných dňoch (po–pi, sviatky sa neodpočítavajú), lekár a PN v kalendárnych dňoch.',
+    npErrPrekryv:'V tomto termíne už máš inú žiadosť.', npErrDlho:'Najviac 1 rok naraz.', npErrVela:'Máš priveľa nevybavených žiadostí.',
+    npErrDatumy:'Skontroluj dátumy (od musí byť pred do).'
+  });
+  add('en',{
+    npTitle:'Absences', npPoziadat:'Request absence', npTyp:'Type', npTypDovolenka:'Vacation', npTypLekar:'Doctor', npTypPn:'Sick leave',
+    npOd:'From', npDo:'To', npPoznamka:'Note (optional)', npOdoslat:'Send request', npOdoslane:'Request sent',
+    npStavCaka:'Pending', npStavSchvalena:'Approved', npStavZamietnuta:'Rejected',
+    npSchvalit:'Approve', npZamietnut:'Reject', npSchvalene:'Approved', npZamietnute:'Rejected',
+    npCakajuce:'Absence requests', npZostatok:'Vacation left', npNarok:'days/year', npDni:'days', npPracDni:'work days',
+    npCerpane:'used', npZiadne:'No requests yet.', npMesiac:'Absences this month (days)',
+    npPravidlo:'Vacation is counted in working days (Mon–Fri, public holidays are not deducted), doctor and sick leave in calendar days.',
+    npErrPrekryv:'You already have another request for these dates.', npErrDlho:'At most 1 year at once.', npErrVela:'You have too many pending requests.',
+    npErrDatumy:'Check the dates (from must be before to).'
+  });
+  add('de',{
+    npTitle:'Abwesenheiten', npPoziadat:'Abwesenheit beantragen', npTyp:'Art', npTypDovolenka:'Urlaub', npTypLekar:'Arzt', npTypPn:'Krankenstand',
+    npOd:'Von', npDo:'Bis', npPoznamka:'Notiz (optional)', npOdoslat:'Antrag senden', npOdoslane:'Antrag gesendet',
+    npStavCaka:'Offen', npStavSchvalena:'Genehmigt', npStavZamietnuta:'Abgelehnt',
+    npSchvalit:'Genehmigen', npZamietnut:'Ablehnen', npSchvalene:'Genehmigt', npZamietnute:'Abgelehnt',
+    npCakajuce:'Abwesenheitsanträge', npZostatok:'Resturlaub', npNarok:'Tage/Jahr', npDni:'Tage', npPracDni:'Arbeitstage',
+    npCerpane:'genommen', npZiadne:'Noch keine Anträge.', npMesiac:'Abwesenheiten im Monat (Tage)',
+    npPravidlo:'Urlaub wird in Arbeitstagen gezählt (Mo–Fr, Feiertage werden nicht abgezogen), Arzt und Krankenstand in Kalendertagen.',
+    npErrPrekryv:'Für diesen Zeitraum hast du bereits einen anderen Antrag.', npErrDlho:'Höchstens 1 Jahr auf einmal.', npErrVela:'Du hast zu viele offene Anträge.',
+    npErrDatumy:'Prüfe die Daten („von“ muss vor „bis“ liegen).'
+  });
+})(window.LANGS);
