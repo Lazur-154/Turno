@@ -1070,3 +1070,67 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     admLimitPrompt:'Neues Personenlimit für {kod}:', admLimitNow:'Aktuell', admBadNumber:'Ungültige Zahl', admLimitDone:'{kod} – Limit {n}'
   });
 })(window.LANGS);
+
+/* ============================================================
+   DOMOVSKA STRANKA 12/2026 — SK (presny text majitela) / EN / DE.
+   ============================================================ */
+(function(L){
+  const add=(c,o)=>Object.assign(L[c],o);
+  add('sk',{
+    lpTitle:'Koniec papierovej dochádzky',
+    lpSub:'Turno je jednoduchá evidencia hodín pre malé prevádzky. Zamestnanci sa odkliknú v mobile, ty vidíš, kto je v práci, a na konci mesiaca máš výplaty spočítané bez počítania na papieri.',
+    lpTry:'Vyskúšať Turno', lpHowBtn:'Ako to funguje',
+    lpHow1:'Pridáš zamestnancov a každému nastavíš rolu a hodinovku.',
+    lpHow2:'Zamestnanci sa odkliknú pri príchode a odchode, alebo ich odklikneš ty. Zapíšu sa aj prestávky.',
+    lpHow3:'Na konci mesiaca vidíš celkovú sumu aj sumu pre každého zvlášť.',
+    lpFeatTitle:'Čo Turno vie',
+    lpF1:'Rola a hodinová mzda pre každého zamestnanca',
+    lpF2:'Príchod a odchod, od kedy do kedy bol v práci',
+    lpF3:'Prestávky',
+    lpF4:'Automatický výpočet výplaty za mesiac, celkovo aj pre každého zvlášť',
+    lpF5:'Všetko v jednom mobile, bez papiera',
+    lpWhoTitle:'Pre koho je Turno',
+    lpWho:'Pre malé prevádzky, kde sa pracuje na hodiny. Reštaurácie a kaviarne, remeslá, autoservisy, upratovanie, sklady a ďalšie.',
+    lpWhyTitle:'Prečo nie papier',
+    lpWhy:'Papier sa stratí, nedá sa v ňom vyznať a na konci mesiaca to musíš všetko prepočítavať. V Turne máš všetko na jednom mieste a hneď vidíš, koľko máš vyplatiť.',
+    lpEndTitle:'Zabudni na papier. Začni evidovať hodiny v Turne.'
+  });
+  add('en',{
+    lpTitle:'No more paper timesheets',
+    lpSub:'Turno is simple hours tracking for small businesses. Employees clock in on their phone, you see who is at work, and at the end of the month payroll is already calculated — no adding up on paper.',
+    lpTry:'Try Turno', lpHowBtn:'How it works',
+    lpHow1:'Add your employees and set a role and hourly rate for each.',
+    lpHow2:'Employees clock in and out themselves, or you do it for them. Breaks are recorded too.',
+    lpHow3:'At the end of the month you see the total and the amount for each person.',
+    lpFeatTitle:'What Turno does',
+    lpF1:'Role and hourly rate for every employee',
+    lpF2:'Clock-in and clock-out — from when to when they worked',
+    lpF3:'Breaks',
+    lpF4:'Automatic monthly pay calculation, in total and per person',
+    lpF5:'Everything on one phone, no paper',
+    lpWhoTitle:'Who Turno is for',
+    lpWho:'Small businesses where people work by the hour. Restaurants and cafés, trades, car repair shops, cleaning, warehouses and more.',
+    lpWhyTitle:'Why not paper',
+    lpWhy:'Paper gets lost, it is hard to make sense of, and at the end of the month you have to recalculate everything. In Turno everything is in one place and you instantly see how much to pay.',
+    lpEndTitle:'Forget paper. Start tracking hours in Turno.'
+  });
+  add('de',{
+    lpTitle:'Schluss mit Stundenzetteln auf Papier',
+    lpSub:'Turno ist eine einfache Stundenerfassung für kleine Betriebe. Mitarbeiter stempeln per Handy, du siehst, wer gerade arbeitet, und am Monatsende sind die Löhne ohne Rechnen auf Papier fertig.',
+    lpTry:'Turno ausprobieren', lpHowBtn:'So funktioniert es',
+    lpHow1:'Du fügst Mitarbeiter hinzu und legst für jeden Rolle und Stundenlohn fest.',
+    lpHow2:'Mitarbeiter stempeln beim Kommen und Gehen selbst, oder du machst es für sie. Pausen werden ebenfalls erfasst.',
+    lpHow3:'Am Monatsende siehst du die Gesamtsumme und den Betrag für jeden einzeln.',
+    lpFeatTitle:'Was Turno kann',
+    lpF1:'Rolle und Stundenlohn für jeden Mitarbeiter',
+    lpF2:'Kommen und Gehen – von wann bis wann gearbeitet wurde',
+    lpF3:'Pausen',
+    lpF4:'Automatische Lohnberechnung pro Monat, gesamt und pro Person',
+    lpF5:'Alles auf einem Handy, ohne Papier',
+    lpWhoTitle:'Für wen ist Turno',
+    lpWho:'Für kleine Betriebe, in denen nach Stunden gearbeitet wird. Restaurants und Cafés, Handwerk, Autowerkstätten, Reinigung, Lager und mehr.',
+    lpWhyTitle:'Warum nicht Papier',
+    lpWhy:'Papier geht verloren, man findet sich darin nicht zurecht und am Monatsende muss alles nachgerechnet werden. In Turno hast du alles an einem Ort und siehst sofort, wie viel du auszahlen musst.',
+    lpEndTitle:'Vergiss das Papier. Erfasse Stunden ab jetzt in Turno.'
+  });
+})(window.LANGS);

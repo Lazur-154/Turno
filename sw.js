@@ -14,7 +14,7 @@
 /* Pri kazdom nasadeni zmen VERSION (stara cache sa zmaze). Kod sa aj tak
    berie zo siete a obchadza HTTP cache prehliadaca (cache:'no-cache'),
    takze nova verzia sa prejavi hned pri dalsom otvoreni appky. */
-const VERSION = 'turno-2026-12-02';
+const VERSION = 'turno-2026-12-07a';
 const SHELL = [
   './', './index.html', './lang.js', './manifest.json',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png'

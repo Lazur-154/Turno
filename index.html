@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Turno — evidencia dochádzky a zmien pre malé prevádzky</title>
-<meta name="description" content="Turno je jednoduchá evidencia dochádzky pre malé prevádzky. Zamestnanci si zapíšu príchod a odchod v telefóne, vy vidíte odpracované hodiny aj mzdy na jednom mieste. Do 3 ľudí zadarmo. | Simple time and attendance tracking for small businesses.">
+<title>Turno — Koniec papierovej dochádzky</title>
+<meta name="description" content="Turno je jednoduchá evidencia hodín pre malé prevádzky. Zamestnanci sa odkliknú v mobile, ty vidíš, kto je v práci, a na konci mesiaca máš výplaty spočítané bez počítania na papieri.">
 <link rel="canonical" href="https://turno.sk/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Turno">
 <meta property="og:url" content="https://turno.sk/">
-<meta property="og:title" content="Turno — evidencia dochádzky pre malé prevádzky">
-<meta property="og:description" content="Zamestnanci si zapíšu príchod a odchod v telefóne, vy vidíte odpracované hodiny aj mzdy na jednom mieste. Do 3 ľudí zadarmo.">
+<meta property="og:title" content="Turno — Koniec papierovej dochádzky">
+<meta property="og:description" content="Turno je jednoduchá evidencia hodín pre malé prevádzky. Zamestnanci sa odkliknú v mobile, ty vidíš, kto je v práci, a na konci mesiaca máš výplaty spočítané bez počítania na papieri.">
 <meta property="og:image" content="https://turno.sk/icon-512.png">
 <meta property="og:locale" content="sk_SK">
 <meta property="og:locale:alternate" content="en_US">
@@ -19,8 +19,8 @@
 <meta property="og:locale:alternate" content="hu_HU">
 <meta property="og:locale:alternate" content="de_DE">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="Turno — evidencia dochádzky pre malé prevádzky">
-<meta name="twitter:description" content="Príchody a odchody v telefóne, hodiny a mzdy na jednom mieste. Do 3 ľudí zadarmo.">
+<meta name="twitter:title" content="Turno — Koniec papierovej dochádzky">
+<meta name="twitter:description" content="Turno je jednoduchá evidencia hodín pre malé prevádzky. Zamestnanci sa odkliknú v mobile, ty vidíš, kto je v práci, a na konci mesiaca máš výplaty spočítané bez počítania na papieri.">
 <meta name="twitter:image" content="https://turno.sk/icon-512.png">
 <meta name="theme-color" content="#0E2530">
 <link rel="manifest" href="manifest.json">
@@ -502,6 +502,17 @@ body.locked{overflow:hidden}
 .landing-hero .tag{color:var(--bone-dim);margin-top:4px;font-size:16px}
 .landing-sub{margin:12px 0 0;font-size:15px;line-height:1.5}
 .landing-cta{display:flex;flex-direction:column;gap:10px;margin-top:20px}
+.landing-h1{font-family:var(--disp);text-transform:uppercase;letter-spacing:.04em;font-weight:700;font-size:28px;line-height:1.1;margin:14px 0 0}
+.landing-links{display:flex;justify-content:center;align-items:center;gap:10px;margin-top:10px;color:var(--bone-dim)}
+.landing-links .linkish{min-height:44px}
+.lp-h2{margin:0 0 10px}
+.lp-p{margin:0;font-size:15px;line-height:1.5}
+.lp-steps{margin:0;padding-left:22px;display:grid;gap:10px;font-size:15px;line-height:1.5}
+.lp-steps li::marker{color:var(--accent);font-family:var(--disp);font-weight:700}
+.feature-list.lp-feat{grid-template-columns:1fr}
+.landing-end{text-align:center;display:flex;flex-direction:column;gap:16px;padding:8px 0}
+.lp-end-h{font-size:22px;margin:0}
+#ako-to-funguje{scroll-margin-top:16px}
 .video-frame{aspect-ratio:16/9;border:1px dashed var(--line);border-radius:var(--r);
   display:flex;align-items:center;justify-content:center;text-align:center;padding:20px;
   color:var(--bone-dim);font-size:14px;background:var(--ink-3)}
@@ -1928,35 +1939,55 @@ function viewLanding(){
   return `<div class="landing">
     <div class="landing-hero">
       <div class="logo">turn<b>o</b></div>
-      <div class="tag">${t('tagline')}</div>
-      <p class="landing-sub">${t('heroSub')}</p>
+      <h1 class="landing-h1" data-test="lp-title">${t('lpTitle')}</h1>
+      <p class="landing-sub" data-test="lp-sub">${t('lpSub')}</p>
       <div class="landing-cta">
-        <button class="btn" style="padding:16px;font-size:16px" data-act="landing-go" data-v="owner">${t('signin')}</button>
-        <button class="btn ghost" style="padding:16px;font-size:16px" data-act="landing-go" data-v="owner-signup">${t('ctaRegister')}</button>
+        <button class="btn" style="padding:16px;font-size:16px" data-act="landing-go" data-v="owner-signup" data-test="lp-try">${t('lpTry')}</button>
+        <button class="btn ghost" style="padding:16px;font-size:16px" data-act="landing-how" data-test="lp-how-btn">${t('lpHowBtn')}</button>
+      </div>
+      <div class="landing-links">
+        <button class="linkish" data-act="landing-go" data-v="owner">${t('signin')}</button>
+        <span aria-hidden="true">·</span>
         <button class="linkish" data-act="landing-go" data-v="employee">${t('imEmployee')}</button>
       </div>
     </div>
 
-    <div class="panel">
-      <div class="eyebrow" style="margin-bottom:8px">${t('currentFeaturesTitle')}</div>
-      <p class="help" style="margin:0 0 12px">${t('aboutBody')}</p>
-      <ul class="feature-list">
-        <li>${t('feat1')}</li>
-        <li>${t('feat2')}</li>
-        <li>${t('feat3')}</li>
-        <li>${t('feat4')}</li>
+    <section class="panel" id="ako-to-funguje" data-test="lp-how">
+      <h2 class="eyebrow lp-h2">${t('lpHowBtn')}</h2>
+      <ol class="lp-steps">
+        <li>${t('lpHow1')}</li>
+        <li>${t('lpHow2')}</li>
+        <li>${t('lpHow3')}</li>
+      </ol>
+    </section>
+
+    <section class="panel" data-test="lp-features">
+      <h2 class="eyebrow lp-h2">${t('lpFeatTitle')}</h2>
+      <ul class="feature-list lp-feat">
+        <li>${t('lpF1')}</li>
+        <li>${t('lpF2')}</li>
+        <li>${t('lpF3')}</li>
+        <li>${t('lpF4')}</li>
+        <li>${t('lpF5')}</li>
       </ul>
-    </div>
+    </section>
+
+    <section class="panel" data-test="lp-who">
+      <h2 class="eyebrow lp-h2">${t('lpWhoTitle')}</h2>
+      <p class="lp-p">${t('lpWho')}</p>
+    </section>
+
+    <section class="panel" data-test="lp-why">
+      <h2 class="eyebrow lp-h2">${t('lpWhyTitle')}</h2>
+      <p class="lp-p">${t('lpWhy')}</p>
+    </section>
+
+    <section class="landing-end" data-test="lp-end">
+      <h2 class="landing-h1 lp-end-h">${t('lpEndTitle')}</h2>
+      <button class="btn" style="padding:16px;font-size:16px;width:100%" data-act="landing-go" data-v="owner-signup" data-test="lp-try-end">${t('lpTry')}</button>
+    </section>
 
     ${installBlock()}
-
-    <div class="panel">
-      <div class="eyebrow" style="margin-bottom:10px">${t('pricingTitle')}</div>
-      <div class="plan-tier-list">${PLAN_TIERS.map((tier,i)=>
-        `<div class="plan-tier-row"><span class="plan-tier-lbl"><span>${esc(tierLabel(tier,i))}</span><b>${esc(tierPriceLabel(tier,'mesacne'))}</b></span></div>`
-      ).join('')}</div>
-      <p class="help" style="margin:12px 0 0">${t('pricingChooseNote')}</p>
-    </div>
 
     ${supportPanel()}
 
@@ -4136,7 +4167,7 @@ const RO_ALLOWED = ['my-fix','my-note','pay-whop','manage-sub','forgot-send','re
   'close','scrim','copy-iban','copy-invite','detail','install-app','lang',
   'ltab','month','pay-plan','pickday','plan-month','plan-pick','mine-month','mine-pick','show-pricing','signout','view',
   'signin-owner','signin-emp','signup-owner','do-join','demo',
-  'qr-toggle','qr-copy','qr-print','my-qr','theme-toggle','theme','landing-go','back-landing','geo-enable','signin-google','pay-history'];
+  'qr-toggle','qr-copy','qr-print','my-qr','theme-toggle','theme','landing-go','landing-how','back-landing','geo-enable','signin-google','pay-history'];
 document.addEventListener('click',async ev=>{
   const el=ev.target.closest('[data-act]'); if(!el)return;
   const a=el.dataset.act;
@@ -4309,6 +4340,7 @@ document.addEventListener('click',async ev=>{
     case 'theme-toggle': setTheme(S.theme==='dark'?'light':'dark'); render(); break;
     case 'landing-go': S.landing=false; S.loginTab=el.dataset.v; S.loginErr=''; S.signupDone=false; render(); break;
     case 'back-landing': S.landing=true; render(); break;
+    case 'landing-how': { const sec=document.getElementById('ako-to-funguje'); if(sec) sec.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth', block:'start'}); break; }
 
     case 'preset': {
       const f=el.dataset.f, to=el.dataset.t;
