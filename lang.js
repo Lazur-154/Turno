@@ -1070,3 +1070,28 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     admLimitPrompt:'Neues Personenlimit für {kod}:', admLimitNow:'Aktuell', admBadNumber:'Ungültige Zahl', admLimitDone:'{kod} – Limit {n}'
   });
 })(window.LANGS);
+
+/* ============================================================
+   AUTOMATICKA PRESTAVKA 12/2026 — texty v SK / EN / DE (kluce ab*).
+   ============================================================ */
+(function(L){
+  const add=(c,o)=>Object.assign(L[c],o);
+  add('sk',{
+    abTitle:'Automatická prestávka', abOff:'Vypnutá', abOnLbl:'Zapnutá',
+    abAfterLbl:'Po (hodinách)', abMinLbl:'Odpočítať (min)', abSave:'Uložiť',
+    abHint:'Ak zmena trvá aspoň {h} h, odpočíta sa prestávka {m} min. Zapísané prestávky sa započítajú – automatika len doplní do {m} min, nikdy neodpočíta dvakrát.',
+    abInvalid:'Zadaj hodiny 0,5–24 a minúty 1–240.', abDeducted:'Auto prestávka'
+  });
+  add('en',{
+    abTitle:'Automatic break', abOff:'Off', abOnLbl:'On',
+    abAfterLbl:'After (hours)', abMinLbl:'Deduct (min)', abSave:'Save',
+    abHint:'If a shift lasts at least {h} h, a {m} min break is deducted. Recorded breaks count – the rule only tops up to {m} min, never deducts twice.',
+    abInvalid:'Enter hours 0.5–24 and minutes 1–240.', abDeducted:'Auto break'
+  });
+  add('de',{
+    abTitle:'Automatische Pause', abOff:'Aus', abOnLbl:'Ein',
+    abAfterLbl:'Nach (Stunden)', abMinLbl:'Abziehen (Min.)', abSave:'Speichern',
+    abHint:'Dauert eine Schicht mindestens {h} Std., werden {m} Min. Pause abgezogen. Erfasste Pausen zählen mit – die Regel ergänzt nur bis {m} Min., nie doppelt.',
+    abInvalid:'Stunden 0,5–24 und Minuten 1–240 eingeben.', abDeducted:'Auto-Pause'
+  });
+})(window.LANGS);
