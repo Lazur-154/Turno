@@ -840,6 +840,7 @@ const S = {
   opravy:[],             // log oprav zmien zamestnancami (vidi majitel)
   empOpravy:'vratit',    // co smu zamestnanci sami opravovat: nic | vratit | upravit
   empOpravaMin:10,       // do kolkych minut mozu vratit omylom ukoncenu zmenu
+  autoBreakOn:false, autoBreakAfterH:6, autoBreakMin:30, // automaticka prestavka (pozri autoBreakHoursOf)
   online:navigator.onLine
 };
 /* Ak preklad chyba v aktualnom jazyku (napr. novy kluc este nie je
@@ -981,6 +982,9 @@ function applySettings(st){
   S.manageUrl = st.whop_manage_url || null;
   S.empOpravy = st.emp_opravy || 'vratit';
   S.empOpravaMin = st.emp_oprava_min || 10;
+  S.autoBreakOn = !!st.auto_break_on;
+  S.autoBreakAfterH = +st.auto_break_after_h || 6;
+  S.autoBreakMin = +st.auto_break_min || 30;
 }
 function subState(){
   const dl = subDaysLeft();
@@ -1121,8 +1125,27 @@ function breakHoursOf(sh,now=Date.now()){
     return a+Math.max(0,(Math.min(en,cap)-st)/3600000);
   },0);
 }
+/* ---- AUTOMATICKA PRESTAVKA (nastavenie firmy: S.autoBreakOn/AfterH/Min) ----
+   Pravidlo: ak je zapnuta a hruby cas zmeny (grossHoursOf) >= X h, odpocitana
+   prestavka = max(zapisane prestavky, Y min). Auto prestavka teda len DOPLNI
+   zapisane prestavky do Y minut — ked si clovek zapisal >= Y, neodpocita sa nic navyse.
+   breakHoursOf = LEN zapisane prestavky (nemeni sa).
+   autoBreakHoursOf = hodiny odpocitane NAVYSE pravidlom (0, ked neplati).
+   Celkovy odpocet = breakHoursOf(sh)+autoBreakHoursOf(sh); hoursOf ho uz zahrna,
+   takze vsetky sucty/mzdy/CSV idu cez hoursOf. Meno funkcie nemenit (vola ju aj tlacova zostava). */
+function autoBreakHoursOf(sh,now=Date.now()){
+  if(!S.autoBreakOn||!sh||!sh.arrival) return 0;
+  const after=+S.autoBreakAfterH||6, need=(+S.autoBreakMin||30)/60;
+  if(grossHoursOf(sh,now)+1e-9 < after) return 0;
+  return Math.max(0, need-breakHoursOf(sh,now));
+}
+/* "Auto prestavka −30 min" pri zmene, ktorej sa pravidlo tyka ('' inak) */
+function autoBreakTxt(sh){
+  const a=autoBreakHoursOf(sh); if(a<=0) return '';
+  return t('abDeducted')+' \u2212'+Math.round(a*60)+' '+t('minUnit');
+}
 function hoursOf(sh,now=Date.now()){
-  return Math.max(0, grossHoursOf(sh,now)-breakHoursOf(sh,now));
+  return Math.max(0, grossHoursOf(sh,now)-breakHoursOf(sh,now)-autoBreakHoursOf(sh,now));
 }
 /* trvanie SLOVAMI. "8:12" sa cita ako hodina na hodinach — to matie.
    "8 h 12 min" sa zamenit neda. */
@@ -1336,6 +1359,11 @@ const DB = {
     if(!LIVE){ MEM.settings.emp_opravy=v; return; }
     await sbop(()=>sb.from('settings').update({emp_opravy:v}).eq('owner_id',S.ownerId));
   },
+  /* automaticka prestavka: patch = {auto_break_on, auto_break_after_h, auto_break_min} (cast staci) */
+  async saveAutoBreak(patch){
+    if(!LIVE){ Object.assign(MEM.settings, patch); return; }
+    await sbop(()=>sb.from('settings').update(patch).eq('owner_id',S.ownerId));
+  },
   async empPoznamka(code, shiftId, text){
     if(!LIVE){ const sh=MEM.shifts.find(x=>x.id===shiftId); if(sh) sh.poznamka=text||null; return {id:shiftId, poznamka:text||null}; }
     const data = await sbop(()=>sb.rpc('emp_poznamka',{p_code:code, p_shift:shiftId, p_text:text}));
@@ -1508,7 +1536,8 @@ const DB = {
         geo_on: !!MEM.settings.geo_on, geo_radius: MEM.settings.geo_radius||100,
         geo_lat: MEM.settings.geo_lat===undefined?null:MEM.settings.geo_lat,
         geo_lon: MEM.settings.geo_lon===undefined?null:MEM.settings.geo_lon,
-        geo_mode: MEM.settings.geo_mode||'circle', geo_polygon: MEM.settings.geo_polygon||null};
+        geo_mode: MEM.settings.geo_mode||'circle', geo_polygon: MEM.settings.geo_polygon||null,
+        auto_break_on: !!MEM.settings.auto_break_on, auto_break_after_h: MEM.settings.auto_break_after_h||6, auto_break_min: MEM.settings.auto_break_min||30};
     }
     const data = await sbop(()=>sb.rpc('emp_me',{p_code:code}));
     const row=(data&&data[0])||null;
@@ -1517,13 +1546,13 @@ const DB = {
   },
   /* --- nastavenie, kto zapisuje prichody a pozyvaci kod pre novych ludi --- */
   async loadSettings(create=true){
-    if(!LIVE) return {punch_mode: MEM.settings.punch_mode, invite_code: MEM.settings.invite_code, people_limit: MEM.settings.people_limit, platne_do: null, typ_predplatneho: 'mesacne', geo_on:false, geo_radius:100, qr_token:'DEMO', station_token:'DEMO'};
-    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min').maybeSingle());
+    if(!LIVE) return {punch_mode: MEM.settings.punch_mode, invite_code: MEM.settings.invite_code, people_limit: MEM.settings.people_limit, platne_do: null, typ_predplatneho: 'mesacne', geo_on:false, geo_radius:100, qr_token:'DEMO', station_token:'DEMO', auto_break_on:!!MEM.settings.auto_break_on, auto_break_after_h:MEM.settings.auto_break_after_h||6, auto_break_min:MEM.settings.auto_break_min||30};
+    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min, auto_break_on, auto_break_after_h, auto_break_min').maybeSingle());
     if(!data){
       if(!create) return null;
       // prvy start: zaloz riadok s predvolenym nastavenim (pozyvaci kod si databaza vygeneruje sama)
       const payload = S.ownerId ? {owner_id:S.ownerId, punch_mode:'owner'} : {punch_mode:'owner'};
-      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min').single());
+      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min, auto_break_on, auto_break_after_h, auto_break_min').single());
       return ins||{punch_mode:'owner', people_limit:3};
     }
     return data;
@@ -2308,7 +2337,7 @@ function card(s){
   const e=empById(s.employee_id); if(!e)return'';
   const br=onBreak(s);
   const st = s.departure ? 'done' : br ? 'paused' : s.arrival ? 'working' : '';
-  const h=hoursOf(s), bh=breakHoursOf(s);
+  const h=hoursOf(s), bh=breakHoursOf(s)+autoBreakHoursOf(s);
   const fresh = S.justStamped===s.id ? 'stamped' : '';
   const rate = S.detail ? `<div class="rate">${num(+e.hourly_rate||0,2)} ${cur()}/${t('hUnit')}</div>` : '';
   const showUndo = S.undo && S.undo.id===s.id;
@@ -2337,7 +2366,8 @@ function card(s){
       <div class="card-foot"><span></span>${editBtn}</div>`;
   }else{
     const money_ = S.detail ? ` · ${money(h*(+e.hourly_rate||0))}` : '';
-    const netNote = bh>0 ? `<div class="status">${t('breaksLbl')}: ${durLong(bh)} · ${t('grossTime')} ${durLong(grossHoursOf(s))}</div>` : '';
+    const abT = autoBreakTxt(s);
+    const netNote = bh>0 ? `<div class="status">${t('breaksLbl')}: ${durLong(bh)} · ${t('grossTime')} ${durLong(grossHoursOf(s))}${abT?' · '+esc(abT):''}</div>` : '';
     body = `<div class="status fin">${t('doneLbl')} · <b class="${fresh}">${durLong(h)}</b>${money_}</div>
       ${netNote}${brInfo}
       <div class="card-foot">
@@ -2579,7 +2609,7 @@ function dayDetail(key){
   const body=list.map(s=>{
     const e=empById(s.employee_id);if(!e)return'';
     const h=hoursOf(s), c=h*(+e.hourly_rate||0); sh+=h; sc+=c;
-    const bb=breakHoursOf(s);
+    const bb=breakHoursOf(s)+autoBreakHoursOf(s), abT=autoBreakTxt(s);
     const pay = s.departure ? paymentForDate(e.id, s.date) : null;
     const paidNote = pay ? `<br><span class="paid-badge">\u2713 ${esc(t('paidLbl'))} ${esc(fmtDay(pay.created_at))} \u00b7 ${esc(hhmm(pay.created_at))}</span>` : '';
     return `<tr><td>${esc(e.name)}</td><td>${hhmm(s.arrival)}</td>
@@ -2588,6 +2618,7 @@ function dayDetail(key){
       <td>${money(c)}${paidNote}</td>
       <td style="text-align:right"><button class="sr-edit" data-act="fix" data-id="${s.id}">${t('fix')}</button></td></tr>
       ${brs(s).length?`<tr class="brk-tr"><td colspan="7">${breakList(s,true)}</td></tr>`:''}
+      ${abT?`<tr class="brk-tr"><td colspan="7" class="help" data-test="hist-autobreak">${esc(abT)}</td></tr>`:''}
       ${s.poznamka?`<tr class="brk-tr"><td colspan="7" class="shift-note" data-test="hist-note">📝 ${esc(s.poznamka)}</td></tr>`:''}`;
   }).join('');
   return `<div class="panel" style="margin-top:14px">
@@ -2630,9 +2661,10 @@ function exportMonthCsv(){
     .sort((a,b)=> a.e.name.localeCompare(b.e.name,'sk') || a.s.date.localeCompare(b.s.date));
 
   const lines=[];
-  lines.push(csvLine(['Meno','Dátum','Príchod','Odchod','Prestávka (h)','Odpracované (h)','Sadzba (€/h)','Suma (€)','Vyplatené','Vyplatené kedy (dátum a čas)']));
+  lines.push(csvLine(['Meno','Dátum','Príchod','Odchod','Prestávka (h)','Odpracované (h)','Sadzba (€/h)','Suma (€)','Vyplatené','Vyplatené kedy (dátum a čas)','Auto prestávka (min)']));
   inMonth.forEach(({s,e})=>{
-    const h=hoursOf(s), br=breakHoursOf(s), rate=+e.hourly_rate||0;
+    // Prestavka (h) = zapisane + automaticka; auto cast zvlast v poslednom stlpci
+    const ab=autoBreakHoursOf(s), h=hoursOf(s), br=breakHoursOf(s)+ab, rate=+e.hourly_rate||0;
     const dd=new Date(s.date+'T00:00:00');
     const pay = s.departure ? paymentForDate(e.id, s.date) : null;
     lines.push(csvLine([
@@ -2642,7 +2674,8 @@ function exportMonthCsv(){
       s.departure ? hhmm(s.departure) : '',
       num(br,2), num(h,2), num(rate,2), num(h*rate,2),
       pay ? 'Áno' : 'Nie',
-      pay ? fmtDay(pay.created_at)+' '+hhmm(pay.created_at) : ''
+      pay ? fmtDay(pay.created_at)+' '+hhmm(pay.created_at) : '',
+      ab>0 ? Math.round(ab*60) : ''
     ]));
   });
 
@@ -3059,6 +3092,21 @@ function viewSettings(){
     </div>
     <p class="help" style="margin:10px 0 0">${t('empFixHint').replace('{n}', S.empOpravaMin||10)}</p>
   </div>`;
+  const autoBreak = `<div class="panel" style="margin-bottom:18px" data-test="autobreak-panel">
+    <div class="eyebrow" style="margin-bottom:10px">${t('abTitle')}</div>
+    <div class="presets" style="grid-template-columns:1fr 1fr">
+      <button data-act="ab-on" data-v="0" aria-pressed="${!S.autoBreakOn}">${t('abOff')}</button>
+      <button data-act="ab-on" data-v="1" aria-pressed="${S.autoBreakOn}">${t('abOnLbl')}</button>
+    </div>
+    <div class="fg" style="margin-top:12px">
+      <div class="two">
+        <div><label for="ab-after">${t('abAfterLbl')}</label><input id="ab-after" type="number" min="0.5" max="24" step="0.5" inputmode="decimal" class="mono" value="${S.autoBreakAfterH}"></div>
+        <div><label for="ab-min">${t('abMinLbl')}</label><input id="ab-min" type="number" min="1" max="240" step="1" inputmode="numeric" class="mono" value="${S.autoBreakMin}"></div>
+      </div>
+      <button class="btn" data-act="ab-save">${t('abSave')}</button>
+    </div>
+    <p class="help" style="margin:10px 0 0">${t('abHint').replace('{h}', num(S.autoBreakAfterH, S.autoBreakAfterH%1?1:0)).replace('{m}', S.autoBreakMin)}</p>
+  </div>`;
   const geo = geoPanel();
   const qr = qrPanel();
   const station = stationPanel() + scannerButtonsHtml();
@@ -3069,7 +3117,7 @@ function viewSettings(){
       <button data-act="theme" data-v="light" aria-pressed="${S.theme==='light'}">${t('themeToLight')}</button>
     </div>
   </div>`;
-  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+mode+opravy+geo+qr+station+theme+accountPanel();
+  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+mode+opravy+autoBreak+geo+qr+station+theme+accountPanel();
 }
 /* ---------- platobne udaje pre vlastnika ---------- */
 /* Zamestnanec toto NIKDY nevidi — predplatne neplati on a emp_me mu ani
@@ -3617,7 +3665,7 @@ function supportPanel(){
    len jeho prichod, prestavka a odchod. Zobrazi sa len ked to vlastnik povolil. */
 function myCard(sh, isLatest){
   const br=onBreak(sh);
-  const h=hoursOf(sh), bh=breakHoursOf(sh);
+  const h=hoursOf(sh), bh=breakHoursOf(sh)+autoBreakHoursOf(sh);
   const st = sh.departure ? 'done' : br ? 'paused' : sh.arrival ? 'working' : '';
   const fresh = S.justStamped===sh.id ? 'stamped' : '';
   let body;
@@ -3638,7 +3686,8 @@ function myCard(sh, isLatest){
     const okno = (Date.now()-new Date(sh.departure).getTime()) <= (S.empOpravaMin||10)*60000;
     const undoBtn = (isLatest && okno && S.empOpravy!=='nic')
       ? `<button class="linkish" data-act="my-undo-out" data-id="${sh.id}">${t('resumeShiftBtn')}</button>` : '';
-    body=`<div class="status fin">${t('doneLbl')} \u00b7 <b class="${fresh}">${durLong(h)}</b></div>${undoBtn}`;
+    const abT=autoBreakTxt(sh);
+    body=`<div class="status fin">${t('doneLbl')} \u00b7 <b class="${fresh}">${durLong(h)}</b></div>${abT?`<div class="status">${esc(abT)}</div>`:''}${undoBtn}`;
   }
   const editBtn = (S.empOpravy==='upravit' && sh.arrival) ? `<button class="li-x" data-act="my-fix" data-id="${sh.id}">${t('fix')}</button>` : '';
   const noteRow = `<div class="note-row">${sh.poznamka?`<span class="shift-note" data-test="my-note-text">📝 ${esc(sh.poznamka)}</span>`:''}
@@ -3709,7 +3758,7 @@ function viewMine(){
   const mine=all
     .filter(s=>{const d=new Date(s.date+'T00:00:00');return d.getFullYear()===y&&d.getMonth()===m});
   const h=mine.reduce((a,s)=>a+hoursOf(s),0);
-  const bh=mine.reduce((a,s)=>a+breakHoursOf(s),0);
+  const bh=mine.reduce((a,s)=>a+breakHoursOf(s)+autoBreakHoursOf(s),0);
 
   // Nadchadzajuce naplanovane zmeny — cez vsetky mesiace dopredu, nie len ten aktualny.
   const upcoming=all.filter(s=>s.date>todayISO()).sort((a,b)=>a.date.localeCompare(b.date));
@@ -3818,10 +3867,11 @@ function mineDayDetail(key){
       right=`<span class="tagl on">${t('atWorkSince')}</span>
              <span class="mono">${hhmm(s.arrival)}</span>`;
     }else{
-      const bb=breakHoursOf(s);
+      const bb=breakHoursOf(s)+autoBreakHoursOf(s), abT=autoBreakTxt(s);
       right=`<span>${durLong(hoursOf(s))}</span>
              <span class="mono dim">${hhmm(s.arrival)}\u2013${hhmm(s.departure)}</span>
-             ${bb>0?`<span class="dim">${t('breaksLbl')} ${durLong(bb)}</span>`:''}`;
+             ${bb>0?`<span class="dim">${t('breaksLbl')} ${durLong(bb)}</span>`:''}
+             ${abT?`<span class="dim" data-test="mine-autobreak">${esc(abT)}</span>`:''}`;
     }
     return `<div class="shift-row" style="grid-template-columns:1fr">
       <div class="sr-state">${right}</div>
@@ -4455,6 +4505,24 @@ document.addEventListener('click',async ev=>{
       const v=el.dataset.v; if(v===S.empOpravy) break;
       const old=S.empOpravy; S.empOpravy=v; render();
       try{ await DB.saveEmpOpravy(v); toast(t('saved')); }catch(e){ S.empOpravy=old; dbErr(e); render(); }
+      break;
+    }
+    case 'ab-on': {
+      const on=el.dataset.v==='1'; if(on===S.autoBreakOn) break;
+      S.autoBreakOn=on; render();
+      try{ await DB.saveAutoBreak({auto_break_on:on}); toast(t('saved')); }catch(e){ S.autoBreakOn=!on; dbErr(e); render(); }
+      break;
+    }
+    case 'ab-save': {
+      const hRaw=parseFloat(String((document.getElementById('ab-after')||{}).value||'').replace(',','.'));
+      const mRaw=parseInt((document.getElementById('ab-min')||{}).value,10);
+      if(!(hRaw>0&&hRaw<=24) || !(mRaw>=1&&mRaw<=240)){ toast(t('abInvalid')); break; }
+      const oldH=S.autoBreakAfterH, oldM=S.autoBreakMin;
+      el.disabled=true;
+      try{
+        await DB.saveAutoBreak({auto_break_after_h:hRaw, auto_break_min:mRaw});
+        S.autoBreakAfterH=hRaw; S.autoBreakMin=mRaw; toast(t('saved')); render();
+      }catch(e){ S.autoBreakAfterH=oldH; S.autoBreakMin=oldM; el.disabled=false; dbErr(e); }
       break;
     }
     case 'rola-add': {
@@ -5194,6 +5262,7 @@ async function enterEmployee(code){
   S.geoPolygon=Array.isArray(me.geo_polygon)?me.geo_polygon:null;
   S.empOpravy=me.emp_opravy||'vratit';
   S.empOpravaMin=me.emp_oprava_min||10;
+  S.autoBreakOn=!!me.auto_break_on; S.autoBreakAfterH=+me.auto_break_after_h||6; S.autoBreakMin=+me.auto_break_min||30;
   S.role='employee'; S.loginErr='';
   try{ localStorage.setItem(EMP_CODE_KEY, code); }catch(e){}
   render(); ensureGeoPermission();
