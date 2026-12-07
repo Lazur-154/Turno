@@ -1901,9 +1901,9 @@ function keepInputs(fn){
 function render(){
   if(S.stationToken){ root.innerHTML=viewStation(false); return; }
   if(S.scannerOpen){ root.innerHTML=viewStation(true); return; }
-  if(S.recovery){ root.innerHTML=viewResetPassword(); return; }
+  if(S.recovery){ keepInputs(()=>{ root.innerHTML=viewResetPassword(); }); return; }
   if(S.loading && !S.role){ root.innerHTML=`<div class="boot-load" aria-busy="true"><div class="logo">turn<b>o</b></div><div class="spinner"></div></div>`; return; }
-  if(S.onboarding){ root.innerHTML=viewOnboarding(); return; }
+  if(S.onboarding){ keepInputs(()=>{ root.innerHTML=viewOnboarding(); }); return; }
   if(!S.role){ keepInputs(()=>{ root.innerHTML = S.landing ? viewLanding() : viewLogin(); }); return; }
   setTimeout(()=>{ if(S.showQR && S.view==='settings') drawQR(); },0);
   const st = subState();

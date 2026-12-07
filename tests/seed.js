@@ -1,4 +1,4 @@
-// Testovacie data pre botov (LEN turno-test): 3 firmy, 3 majitelia, 17 zamestnancov (6/6/5) = 20 uctov.
+// Testovacie data pre botov (LEN turno-test): 3 firmy, 3 majitelia, 18 zamestnancov (6/6/6) = 21 uctov.
 // Firma 1: pise majitel | Firma 2: zamestnanci z mobilu + GPS polomer | Firma 3: QR stanica.
 // Vystup: tests/accounts.json (v .gitignore).
 const fs = require('fs');
@@ -20,7 +20,7 @@ const FIRMY = [
     ludia: [['Gabo Stolár', 0], ['Hana Stolárová', 0], ['Igor Pomocník', 1], ['Jana Pomocníková', 1], ['Karol Stolár', 0], ['Lea Pomocníková', 1]] },
   { kod: 'F3', nazov: 'Obchod Bot', email: 'bot-majitel3@turno.test', mode: 'stanica',
     roly: [['Predavač', 7], ['Upratovačka', 6.5]],
-    ludia: [['Marek Predavač', 0], ['Nina Predavačka', 0], ['Oto Upratovač', 1], ['Pavla Predavačka', 0], ['Rudo Upratovač', 1]] },
+    ludia: [['Marek Predavač', 0], ['Nina Predavačka', 0], ['Oto Upratovač', 1], ['Pavla Predavačka', 0], ['Rudo Upratovač', 1], ['Soňa Predavačka', 0]] },
 ];
 
 async function seed() {

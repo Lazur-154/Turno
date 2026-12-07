@@ -10,7 +10,9 @@
     "test:i18n": "node tests/i18n-check.js",
     "test:layout": "node tests/layout-check.js",
     "test:unit": "node tests/unit/verify-webhook.test.mjs",
-    "serve": "node tests/server.js"
+    "serve": "node tests/server.js",
+    "test:bots": "playwright test",
+    "test:bots:report": "playwright show-report"
   },
   "devDependencies": {
     "@playwright/test": "^1.57.0",
