@@ -1218,3 +1218,42 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     npErrDatumy:'Prüfe die Daten („von“ muss vor „bis“ liegen).'
   });
 })(window.LANGS);
+/* ============================================================
+   ZAKAZKY 12/2026 — texty pre zakazky (prace mimo dielne).
+   ============================================================ */
+(function(L){
+  const add=(c,o)=>Object.assign(L[c],o);
+  add('sk',{
+    zkTitle:'Zákazky', zkHint:'Práca mimo dielne. Zamestnanec si zákazku vyberie pri príchode a odchode a cez deň ju môže prepnúť. Ak má zákazka GPS bod, poloha sa overuje voči nej namiesto prevádzky.',
+    zkEmpty:'Zatiaľ žiadne zákazky.', zkAdd:'Pridať zákazku', zkEdit:'Upraviť', zkArchive:'Archivovať', zkArchived:'Archivované zákazky',
+    zkConfirmArchive:'Archivovať zákazku? Zamestnanci ju už neuvidia, odpracované hodiny ostanú.',
+    zkName:'Názov zákazky', zkAddr:'Adresa (nepovinné)', zkGps:'GPS bod (nepovinné)',
+    zkGpsHint:'Postav sa na miesto zákazky a klikni „Použiť moju polohu“. Bez bodu platí poloha prevádzky.',
+    zkClearPt:'Odstrániť bod', zkNone:'Bez zákazky', zkCol:'Zákazka', zkCurrent:'Aktuálna zákazka',
+    zkMineHintOn:'Zmena zákazky sa uloží k tvojej dnešnej zmene.', zkMineHintOff:'Vybraná zákazka sa použije pri príchode.',
+    zkPickOut:'Na akej zákazke si pracoval?', zkMonthTitle:'Hodiny podľa zákaziek',
+    zkErrInvalid:'Zákazka už neexistuje. Obnov stránku.', zkErrNoShift:'Najprv daj príchod.'
+  });
+  add('en',{
+    zkTitle:'Jobs', zkHint:'Work outside the workshop. Employees pick a job when clocking in and out and can switch it during the day. If a job has a GPS point, location is checked against it instead of the business.',
+    zkEmpty:'No jobs yet.', zkAdd:'Add job', zkEdit:'Edit', zkArchive:'Archive', zkArchived:'Archived jobs',
+    zkConfirmArchive:'Archive this job? Employees won’t see it anymore, worked hours stay.',
+    zkName:'Job name', zkAddr:'Address (optional)', zkGps:'GPS point (optional)',
+    zkGpsHint:'Stand at the job site and tap “Use my location”. Without a point the business location applies.',
+    zkClearPt:'Remove point', zkNone:'No job', zkCol:'Job', zkCurrent:'Current job',
+    zkMineHintOn:'Changing the job updates your current shift.', zkMineHintOff:'The selected job will be used when you clock in.',
+    zkPickOut:'Which job did you work on?', zkMonthTitle:'Hours by job',
+    zkErrInvalid:'This job no longer exists. Reload the page.', zkErrNoShift:'Clock in first.'
+  });
+  add('de',{
+    zkTitle:'Aufträge', zkHint:'Arbeit außerhalb der Werkstatt. Mitarbeiter wählen den Auftrag beim Kommen und Gehen und können ihn im Laufe des Tages wechseln. Hat ein Auftrag einen GPS-Punkt, wird der Standort statt am Betrieb daran geprüft.',
+    zkEmpty:'Noch keine Aufträge.', zkAdd:'Auftrag hinzufügen', zkEdit:'Bearbeiten', zkArchive:'Archivieren', zkArchived:'Archivierte Aufträge',
+    zkConfirmArchive:'Auftrag archivieren? Mitarbeiter sehen ihn nicht mehr, die Stunden bleiben erhalten.',
+    zkName:'Name des Auftrags', zkAddr:'Adresse (optional)', zkGps:'GPS-Punkt (optional)',
+    zkGpsHint:'Stell dich an den Einsatzort und tippe „Meinen Standort verwenden“. Ohne Punkt gilt der Standort des Betriebs.',
+    zkClearPt:'Punkt entfernen', zkNone:'Ohne Auftrag', zkCol:'Auftrag', zkCurrent:'Aktueller Auftrag',
+    zkMineHintOn:'Der Auftrag wird für deine laufende Schicht geändert.', zkMineHintOff:'Der gewählte Auftrag wird beim Kommen verwendet.',
+    zkPickOut:'An welchem Auftrag hast du gearbeitet?', zkMonthTitle:'Stunden nach Auftrag',
+    zkErrInvalid:'Dieser Auftrag existiert nicht mehr. Seite neu laden.', zkErrNoShift:'Zuerst Kommen erfassen.'
+  });
+})(window.LANGS);
