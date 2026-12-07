@@ -509,6 +509,37 @@ body.locked{overflow:hidden}
 .feature-list li{font-size:14px;padding-left:20px;position:relative}
 .feature-list li::before{content:"✓";position:absolute;left:0;color:var(--verdigris);font-weight:700}
 @media(max-width:400px){.feature-list{grid-template-columns:1fr}}
+/* ---- TLAC: mesacny vykaz (#print-root) + biela poistka pre Ctrl+P na hocijakej obrazovke ---- */
+#print-root{display:none}
+@media print{
+  @page{size:A4;margin:12mm}
+  :root,:root[data-theme]{--ink:#fff;--ink-2:#fff;--ink-3:#fff;--line:#999;--bone:#000;--bone-dim:#444;
+    --brass:#000;--brass-dark:#000;--accent:#000;--ink-fixed:#000;--verdigris:#000;--rust:#000}
+  html,body{background:#fff!important;color:#000!important}
+  *{box-shadow:none!important;text-shadow:none!important}
+  #toast,#modal,.scrim,nav.tabs,.offline-bar,.install-row{display:none!important}
+  body.pr-on>*:not(#print-root){display:none!important}
+  body.pr-on #print-root{display:block!important}
+  #print-root{font:9.5pt/1.3 Arial,Helvetica,sans-serif;color:#000;background:#fff}
+  #print-root .pr-emp{break-before:page;page-break-before:always}
+  #print-root .pr-emp:first-child{break-before:auto;page-break-before:auto}
+  #print-root .pr-head{display:flex;justify-content:space-between;align-items:flex-end;gap:12pt;
+    border-bottom:0.5pt solid #999;padding-bottom:4pt;margin-bottom:6pt}
+  #print-root .pr-firm{font-size:9pt;color:#000}
+  #print-root .pr-title{font-size:14pt;font-weight:700;margin:2pt 0 0}
+  #print-root .pr-month{font-size:11pt;font-weight:700;text-align:right}
+  #print-root table{width:100%;border-collapse:collapse;font-size:9pt}
+  #print-root thead{display:table-header-group}
+  #print-root tr{break-inside:avoid;page-break-inside:avoid}
+  #print-root th,#print-root td{border:0.5pt solid #999;padding:1.5pt 4pt;text-align:left;vertical-align:top;
+    background:#fff;color:#000;font:9pt/1.25 Arial,Helvetica,sans-serif;text-transform:none;letter-spacing:normal}
+  #print-root th{font-weight:700}
+  #print-root td.n,#print-root th.n{text-align:right;white-space:nowrap}
+  #print-root td.d{white-space:nowrap}
+  #print-root .pr-sum{margin-top:8pt;border-collapse:collapse;width:auto;min-width:45%}
+  #print-root .pr-sum tr.pr-tot td{font-weight:700}
+  #print-root .pr-foot{margin-top:10pt;font-size:8pt;color:#444}
+}
 .seg{display:flex;border:1px solid var(--line);border-radius:var(--r);overflow:hidden}
 .seg button{flex:1;padding:10px;font-family:var(--disp);text-transform:uppercase;letter-spacing:.09em;
   font-size:13px;font-weight:600;color:var(--bone-dim)}
@@ -2508,6 +2539,7 @@ function viewCal(){
         <div class="eyebrow" style="margin:0">${t('monthTotal')}</div>
         ${rows.length?`<button class="linkish" data-act="export-csv">⬇ ${t('exportCsvBtn')}</button>`:''}
       </div>
+      ${rows.length?`<div class="pr-btns" style="display:flex;flex-wrap:wrap;justify-content:flex-end;gap:0 10px;margin:-8px 0 6px">${filt?`<button class="linkish" data-act="print-report" data-v="${esc(filt)}" data-test="print-one">🖨 ${t('prPrintOne')}</button>`:''}<button class="linkish" data-act="print-report" data-v="" data-test="print-all">🖨 ${t('prPrintAll')}</button></div>`:''}
       ${rows.length?`<table>
         <thead><tr><th>${t('person')}</th><th>${t('hours')}</th><th>${cur()}/${t('hUnit')}</th><th>${t('cost')}</th></tr></thead>
         <tbody>${rows.map(r=>`<tr data-test="mt-row" data-emp="${r.e.id}" data-h="${r.h.toFixed(4)}" data-c="${r.c.toFixed(4)}" data-rate="${+r.e.hourly_rate||0}">
@@ -4129,6 +4161,103 @@ document.addEventListener('keydown',ev=>{
   if(ev.key==='Escape'&&modalHost.innerHTML){ ev.preventDefault(); closeModal(); }
 });
 
+/* ---------- TLACITELNY MESACNY VYKAZ ----------
+   Mesiac = S.calCursor (ako v Historii aj v CSV). Cisla idu z tych istych
+   pomocnikov (hoursOf / breakHoursOf), takze sedia s obrazovkou aj s CSV.
+   Funkcie autoBreakHoursOf / zakazkaNameOf / absenceDaysOf su volitelne
+   (dodavaju ich ine casti appky) — volame ich len ked existuju. */
+function printReportEmp(e, y, m){
+  const last=new Date(y,m+1,0).getDate();
+  const mine=S.shifts.filter(s=>{
+    if(s.employee_id!==e.id) return false;
+    const d=new Date(s.date+'T00:00:00');
+    return d.getFullYear()===y && d.getMonth()===m;
+  }).sort((a,b)=>a.date.localeCompare(b.date) || String(a.arrival||'').localeCompare(String(b.arrival||'')));
+  const byDate={};
+  mine.forEach(s=>{ (byDate[s.date]=byDate[s.date]||[]).push(s); });
+  const dash='–';
+  let sumH=0;
+  let body='';
+  for(let d=1; d<=last; d++){
+    const key=`${y}-${pad(m+1)}-${pad(d)}`;
+    const dn=T[S.lang].dows[(new Date(y,m,d).getDay()+6)%7];
+    const dateTxt=`${esc(dn)} ${pad(d)}.${pad(m+1)}.`;
+    const list=byDate[key]||[];
+    if(!list.length){
+      body+=`<tr><td class="d">${dateTxt}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+      continue;
+    }
+    list.forEach(s=>{
+      const h=hoursOf(s);
+      const br=breakHoursOf(s) + (typeof autoBreakHoursOf==='function' ? (+autoBreakHoursOf(s)||0) : 0);
+      const zak=typeof zakazkaNameOf==='function' ? (zakazkaNameOf(s)||'') : '';
+      sumH+=h;
+      body+=`<tr><td class="d">${dateTxt}</td>
+        <td class="n">${s.arrival?hhmm(s.arrival):dash}</td>
+        <td class="n">${s.departure?hhmm(s.departure):dash}</td>
+        <td class="n">${br>0?num(br,2):dash}</td>
+        <td class="n">${num(h,2)}</td>
+        <td>${esc(zak)}</td>
+        <td>${esc(s.poznamka||'')}</td></tr>`;
+    });
+  }
+  const ab=(typeof absenceDaysOf==='function' ? absenceDaysOf(e.id, y, m) : null) || {};
+  const rate=+e.hourly_rate||0;
+  const firm=S.firmName||S.userEmail||'Turno';
+  return `<section class="pr-emp" data-test="pr-emp" data-emp="${esc(e.id)}">
+    <div class="pr-head">
+      <div><div class="pr-firm">${esc(firm)}</div>
+        <div class="pr-title">${esc(t('prTitle'))}: ${esc(e.name)}</div></div>
+      <div class="pr-month">${esc(T[S.lang].months[m])} ${y}</div>
+    </div>
+    <table>
+      <thead><tr><th>${esc(t('prDate'))}</th><th class="n">${esc(t('prArr'))}</th><th class="n">${esc(t('prDep'))}</th>
+        <th class="n">${esc(t('prBreak'))}</th><th class="n">${esc(t('prWorked'))}</th>
+        <th>${esc(t('prJob'))}</th><th>${esc(t('prNote'))}</th></tr></thead>
+      <tbody>${body}</tbody>
+    </table>
+    <table class="pr-sum"><tbody>
+      <tr class="pr-tot"><td>${esc(t('prSumHours'))}</td><td class="n" data-test="pr-sum-h">${num(sumH,2)} ${esc(t('hUnit'))}</td></tr>
+      <tr><td>${esc(t('prVacation'))}</td><td class="n">${+ab.dovolenka||0}</td></tr>
+      <tr><td>${esc(t('prDoctor'))}</td><td class="n">${+ab.lekar||0}</td></tr>
+      <tr><td>${esc(t('prSick'))}</td><td class="n">${+ab.pn||0}</td></tr>
+      ${rate>0?`<tr><td>${esc(t('prRate'))}</td><td class="n">${num(rate,2)} ${cur()}/${esc(t('hUnit'))}</td></tr>
+      <tr class="pr-tot"><td>${esc(t('prSumPay'))}</td><td class="n">${money(sumH*rate)}</td></tr>`:''}
+    </tbody></table>
+    <div class="pr-foot">${esc(t('prFoot'))} ${esc(fmtDay(todayISO()))}</div>
+  </section>`;
+}
+/* empId = jeden clovek; prazdne = vsetci, co maju v mesiaci hodiny
+   (rovnaky zoznam ako tabulka "Spolu za mesiac"), kazdy na novej strane. */
+function printReportHtml(empId){
+  const c=S.calCursor, y=c.getFullYear(), m=c.getMonth();
+  const all=S.employees.concat(S.archivedEmployees||[]);
+  let emps;
+  if(empId){ const e=empById(empId); emps=e?[e]:[]; }
+  else emps=all.filter(e=>S.shifts.some(s=>{
+      if(s.employee_id!==e.id) return false;
+      const d=new Date(s.date+'T00:00:00');
+      return d.getFullYear()===y && d.getMonth()===m && hoursOf(s)>0;
+    }) || (typeof absenceDaysOf==='function' && (()=>{ const a=absenceDaysOf(e.id,y,m)||{};
+      return (+a.dovolenka||0)+(+a.lekar||0)+(+a.pn||0)>0; })())).sort((a,b)=>a.name.localeCompare(b.name,'sk'));
+  return emps.map(e=>printReportEmp(e,y,m)).join('');
+}
+function printReport(empId){
+  const html=printReportHtml(empId);
+  if(!html){ toast(t('noRecord')); return; }
+  let pr=document.getElementById('print-root');
+  if(!pr){ pr=document.createElement('div'); pr.id='print-root'; document.body.appendChild(pr); }
+  pr.innerHTML=html;
+  document.body.classList.add('pr-on');
+  const done=()=>{
+    window.removeEventListener('afterprint', done);
+    document.body.classList.remove('pr-on');
+    const el=document.getElementById('print-root'); if(el) el.remove();
+  };
+  window.addEventListener('afterprint', done);
+  setTimeout(()=>{ try{ window.print(); }catch(err){ done(); } }, 50);
+}
+
 /* ============================================================
    EVENTS
    ============================================================ */
@@ -4274,6 +4403,7 @@ document.addEventListener('click',async ev=>{
     case 'view': S.view=el.dataset.v;
       if(S.view==='admin' && S.adminRows===null) loadAdmin(); render(); break;
     case 'export-csv': exportMonthCsv(); break;
+    case 'print-report': printReport(el.dataset.v||''); break;
     case 'my-qr': openModal(myQrModalBody()); setTimeout(drawMyQR,0); break;
     case 'open-scanner': {
       S.scannerMode = el.dataset.v || 'both';
