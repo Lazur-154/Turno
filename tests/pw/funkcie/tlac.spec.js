@@ -23,7 +23,7 @@ for (const kod of ['F1', 'F2', 'F3']) {
       const vis = el => getComputedStyle(el).display !== 'none';
       const others = [...document.body.children].filter(c => c !== pr && c.tagName !== 'SCRIPT' && vis(c)).map(c => c.id || c.tagName);
       const reps = [...pr.querySelectorAll('table')];
-      const th = reps[0] ? [...reps[0].querySelectorAll('thead th')].map(x => x.textContent.trim()) : [];
+      const th = reps[0] ? [...reps[0].querySelectorAll('thead tr:last-child th')].map(x => x.textContent.trim()) : [];
       const bg = getComputedStyle(document.body).backgroundColor;
       const thead = reps[0] ? getComputedStyle(reps[0].querySelector('thead')).display : '';
       const tr = reps[0] && reps[0].querySelector('tbody tr') ? getComputedStyle(reps[0].querySelector('tbody tr')).breakInside : '';

@@ -547,7 +547,8 @@ body.locked{overflow:hidden}
   #print-root th{font-weight:700}
   #print-root td.n,#print-root th.n{text-align:right;white-space:nowrap}
   #print-root td.d{white-space:nowrap}
-  #print-root .pr-sum{margin-top:8pt;border-collapse:collapse;width:auto;min-width:45%}
+  #print-root .pr-sum{margin-top:8pt;border-collapse:collapse;width:auto;min-width:45%;break-inside:avoid;page-break-inside:avoid}
+  #print-root tr.pr-rep th{border:0;padding:0 0 3pt;font-weight:400;font-size:8pt;text-align:right}
   #print-root .pr-sum tr.pr-tot td{font-weight:700}
   #print-root .pr-foot{margin-top:10pt;font-size:8pt;color:#444}
 }
@@ -1016,6 +1017,7 @@ function applySettings(st){
   S.empOpravy = st.emp_opravy || 'vratit';
   S.empOpravaMin = st.emp_oprava_min || 10;
   S.autoBreakOn = !!st.auto_break_on;
+  S.firmName = st.nazov_firmy || '';
   S.autoBreakAfterH = +st.auto_break_after_h || 6;
   S.autoBreakMin = +st.auto_break_min || 30;
 }
@@ -1159,7 +1161,8 @@ function breakHoursOf(sh,now=Date.now()){
   },0);
 }
 /* ---- AUTOMATICKA PRESTAVKA (nastavenie firmy: S.autoBreakOn/AfterH/Min) ----
-   Pravidlo: ak je zapnuta a hruby cas zmeny (grossHoursOf) >= X h, odpocitana
+   Pravidlo (Zakonnik prace §91 – zmena DLHSIA ako 6 h): ak je zapnuta a cas prace bez
+   zapisanych prestavok (gross - zapisane) je VIAC ako X h, odpocitana
    prestavka = max(zapisane prestavky, Y min). Auto prestavka teda len DOPLNI
    zapisane prestavky do Y minut — ked si clovek zapisal >= Y, neodpocita sa nic navyse.
    breakHoursOf = LEN zapisane prestavky (nemeni sa).
@@ -1169,8 +1172,10 @@ function breakHoursOf(sh,now=Date.now()){
 function autoBreakHoursOf(sh,now=Date.now()){
   if(!S.autoBreakOn||!sh||!sh.arrival) return 0;
   const after=+S.autoBreakAfterH||6, need=(+S.autoBreakMin||30)/60;
-  if(grossHoursOf(sh,now)+1e-9 < after) return 0;
-  return Math.max(0, need-breakHoursOf(sh,now));
+  const rec=breakHoursOf(sh,now);
+  // porovnanie v celych minutach (bez chyb desatinnych cisel): presne 6:00 -> bez odpoctu
+  if(Math.round((grossHoursOf(sh,now)-rec)*60) <= Math.round(after*60)) return 0;
+  return Math.max(0, need-rec);
 }
 /* "Auto prestavka −30 min" pri zmene, ktorej sa pravidlo tyka ('' inak) */
 function autoBreakTxt(sh){
@@ -1180,6 +1185,13 @@ function autoBreakTxt(sh){
 function hoursOf(sh,now=Date.now()){
   return Math.max(0, grossHoursOf(sh,now)-breakHoursOf(sh,now)-autoBreakHoursOf(sh,now));
 }
+/* Pre vykazy a mzdy (mesiac, CSV, tlac): hodiny zmeny zaokruhlene na 2 des. miesta a suma
+   zmeny = tieto hodiny x sadzba zaokruhlena na centy. Sucty su sucty riadkov -> v CSV aj v tlaci
+   suhrn presne sedi so suctom riadkov. */
+function shiftH(sh){ return Math.round(hoursOf(sh)*100)/100; }
+function shiftPay(sh,rate){ return Math.round(shiftH(sh)*(+rate||0)*100)/100; }
+/* cislo do CSV: vzdy desatinna ciarka, bez oddelovaca tisicov, nezavisle od jazyka appky */
+function csvNum(n,dec=2){ return (+n||0).toFixed(dec).replace('.',','); }
 /* trvanie SLOVAMI. "8:12" sa cita ako hodina na hodinach — to matie.
    "8 h 12 min" sa zamenit neda. */
 function durLong(h){
@@ -1646,12 +1658,12 @@ const DB = {
   /* --- nastavenie, kto zapisuje prichody a pozyvaci kod pre novych ludi --- */
   async loadSettings(create=true){
     if(!LIVE) return {punch_mode: MEM.settings.punch_mode, invite_code: MEM.settings.invite_code, people_limit: MEM.settings.people_limit, platne_do: null, typ_predplatneho: 'mesacne', geo_on:false, geo_radius:100, qr_token:'DEMO', station_token:'DEMO', auto_break_on:!!MEM.settings.auto_break_on, auto_break_after_h:MEM.settings.auto_break_after_h||6, auto_break_min:MEM.settings.auto_break_min||30};
-    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min, auto_break_on, auto_break_after_h, auto_break_min').maybeSingle());
+    const data = await sbop(()=>sb.from('settings').select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min, auto_break_on, auto_break_after_h, auto_break_min, nazov_firmy').maybeSingle());
     if(!data){
       if(!create) return null;
       // prvy start: zaloz riadok s predvolenym nastavenim (pozyvaci kod si databaza vygeneruje sama)
       const payload = S.ownerId ? {owner_id:S.ownerId, punch_mode:'owner'} : {punch_mode:'owner'};
-      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min, auto_break_on, auto_break_after_h, auto_break_min').single());
+      const ins = await sbop(()=>sb.from('settings').insert(payload).select('punch_mode, invite_code, people_limit, platne_do, typ_predplatneho, geo_on, geo_mode, geo_lat, geo_lon, geo_radius, geo_polygon, qr_token, station_token, predplatne_stav, predplatne_plan, whop_manage_url, emp_opravy, emp_oprava_min, auto_break_on, auto_break_after_h, auto_break_min, nazov_firmy').single());
       return ins||{punch_mode:'owner', people_limit:3};
     }
     return data;
@@ -1685,9 +1697,8 @@ const DB = {
   async regenerateInvite(){
     const code = Array.from({length:6},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random()*32)]).join('');
     if(!LIVE){ MEM.settings.invite_code=code; return code; }
-    const payload = S.ownerId ? {owner_id:S.ownerId, invite_code:code} : {invite_code:code};
-    await sbop(()=>sb.from('settings').upsert(payload,{onConflict:'owner_id'}));
-    return code;
+    /* kod generuje server (klient si ho nesmie zvolit – inak by sa dalo zistovat cudzie kody) */
+    return await sbop(()=>sb.rpc('nove_pozyvacie_cislo'));
   },
   /* Novy clovek sa pripoji sam cez odkaz s pozyvacim kodom - vlastnik
      ho nemusi rucne pridavat. Databaza si sama overi, ci kod patri
@@ -1983,9 +1994,9 @@ function zkMonthRows(y, m, filt){
     if(d.getFullYear()!==y || d.getMonth()!==m) return;
     const e=empById(s.employee_id); if(!e) return;
     const k=s.zakazka_id||'';
-    const h=hoursOf(s);
+    const h=shiftH(s);
     const r=by[k]||(by[k]={id:k, nazov:k?(zakazkaNameOf(s)||'?'):t('zkNone'), h:0, c:0});
-    r.h+=h; r.c+=h*(+e.hourly_rate||0);
+    r.h+=h; r.c+=shiftPay(s,e.hourly_rate);
   });
   return Object.values(by).filter(r=>r.h>0).sort((a,b)=>(a.id===''?1:0)-(b.id===''?1:0) || a.nazov.localeCompare(b.nazov,'sk'));
 }
@@ -2763,13 +2774,13 @@ function viewCal(){
   // mesačný súhrn (respektuje filter, ak je nastaveny)
   // vratane archivovanych — odstraneny clovek nesmie zmiznut z uz odpracovanych hodin
   const rows=S.employees.concat(S.archivedEmployees||[]).filter(e=>!filt||e.id===filt).map(e=>{
-    let h=0;
+    let h=0, c=0;
     S.shifts.forEach(s=>{
       if(s.employee_id!==e.id)return;
       const dd=new Date(s.date+'T00:00:00');
-      if(dd.getFullYear()===y&&dd.getMonth()===m)h+=hoursOf(s);
+      if(dd.getFullYear()===y&&dd.getMonth()===m){ h+=shiftH(s); c+=shiftPay(s,e.hourly_rate); }
     });
-    return {e,h,c:h*(+e.hourly_rate||0)};
+    return {e,h,c};
   }).filter(r=>r.h>0);
   const sumH=rows.reduce((a,r)=>a+r.h,0), sumC=rows.reduce((a,r)=>a+r.c,0);
 
@@ -2864,7 +2875,9 @@ function dayDetail(key){
    a desatinna ciarka, lebo tak caka Excel v slovenskom nastaveni; inak by
    po dvojkliku rozhadzal cisla do jedneho stlpca. */
 function csvVal(v){
-  const s=String(v??'');
+  let s=String(v??'');
+  /* ochrana pred vzorcami v Exceli (=, +, -, @ na zaciatku textu) – cisla nechame */
+  if(/^[=+\-@\t\r]/.test(s) &&!/^-?\d+([.,]\d+)?$/.test(s)) s="'"+s;
   return /[;"\n]/.test(s) ? '"'+s.replace(/"/g,'""')+'"' : s;
 }
 function csvLine(arr){ return arr.map(csvVal).join(';'); }
@@ -2881,10 +2894,12 @@ function downloadTextFile(filename, content){
    potrebuje na spracovanie miezd. */
 function exportMonthCsv(){
   const c=S.calCursor, y=c.getFullYear(), m=c.getMonth();
+  const filt=S.calFilter||null;                 // export respektuje filter osoby v Historii
   const inMonth = S.shifts
     .map(s=>({s, e:empById(s.employee_id)}))
     .filter(x=>{
-      if(!x.e) return false;
+      if(!x.e || !x.s.arrival) return false;      // naplanovane bez prichodu do vykazu nepatria
+      if(filt && x.e.id!==filt) return false;
       const d=new Date(x.s.date+'T00:00:00');
       return d.getFullYear()===y && d.getMonth()===m;
     })
@@ -2894,15 +2909,15 @@ function exportMonthCsv(){
   lines.push(csvLine(['Meno','Dátum','Príchod','Odchod','Prestávka (h)','Odpracované (h)','Sadzba (€/h)','Suma (€)','Vyplatené','Vyplatené kedy (dátum a čas)','Auto prestávka (min)','Zákazka']));
   inMonth.forEach(({s,e})=>{
     // Prestavka (h) = zapisane + automaticka; auto cast zvlast v poslednom stlpci
-    const ab=autoBreakHoursOf(s), h=hoursOf(s), br=breakHoursOf(s)+ab, rate=+e.hourly_rate||0;
+    const ab=autoBreakHoursOf(s), h=shiftH(s), br=breakHoursOf(s)+ab, rate=+e.hourly_rate||0;
     const dd=new Date(s.date+'T00:00:00');
     const pay = s.departure ? paymentForDate(e.id, s.date) : null;
     lines.push(csvLine([
       e.name,
       pad(dd.getDate())+'.'+pad(dd.getMonth()+1)+'.'+dd.getFullYear(),
       hhmm(s.arrival),
-      s.departure ? hhmm(s.departure) : '',
-      num(br,2), num(h,2), num(rate,2), num(h*rate,2),
+      s.departure ? hhmm(s.departure) : 'prebieha',
+      csvNum(br), csvNum(h), csvNum(rate), csvNum(shiftPay(s,rate)),
       pay ? 'Áno' : 'Nie',
       pay ? fmtDay(pay.created_at)+' '+hhmm(pay.created_at) : '',
       ab>0 ? Math.round(ab*60) : '',
@@ -2915,21 +2930,20 @@ function exportMonthCsv(){
   lines.push(csvLine(['Meno','Odpracované (h)','Suma (€)','Dovolenka (dni)','Lekár (dni)','PN (dni)']));
   let sumH=0, sumC=0, sumD=0, sumL=0, sumP=0;
   const npRows=[];
-  S.employees.concat(S.archivedEmployees||[]).slice().sort((a,b)=>a.name.localeCompare(b.name,'sk')).forEach(e=>{
-    let h=0;
+  S.employees.concat(S.archivedEmployees||[]).filter(e=>!filt||e.id===filt).slice().sort((a,b)=>a.name.localeCompare(b.name,'sk')).forEach(e=>{
+    let h=0, c2=0;
     S.shifts.forEach(s=>{
-      if(s.employee_id!==e.id) return;
+      if(s.employee_id!==e.id || !s.arrival) return;
       const dd=new Date(s.date+'T00:00:00');
-      if(dd.getFullYear()===y && dd.getMonth()===m) h+=hoursOf(s);
+      if(dd.getFullYear()===y && dd.getMonth()===m){ h+=shiftH(s); c2+=shiftPay(s,e.hourly_rate); }
     });
     const ab=absenceDaysOf(e.id, y, m);
     if(h<=0 && !ab.list.length) return;
-    const c2=h*(+e.hourly_rate||0);
     sumH+=h; sumC+=c2; sumD+=ab.dovolenka; sumL+=ab.lekar; sumP+=ab.pn;
-    lines.push(csvLine([e.name, num(h,2), num(c2,2), ab.dovolenka, ab.lekar, ab.pn]));
+    lines.push(csvLine([e.name, csvNum(h), csvNum(c2), ab.dovolenka, ab.lekar, ab.pn]));
     ab.list.forEach(x=>npRows.push([e.name, x.typ, x]));
   });
-  lines.push(csvLine(['Spolu', num(sumH,2), num(sumC,2), sumD, sumL, sumP]));
+  lines.push(csvLine(['Spolu', csvNum(sumH), csvNum(sumC), sumD, sumL, sumP]));
 
   /* Schvalene nepritomnosti v mesiaci (dovolenka v pracovnych dnoch po–pi, lekar/PN v kalendarnych). */
   if(npRows.length){
@@ -2942,18 +2956,21 @@ function exportMonthCsv(){
   }
 
   /* Suhrn podla zakaziek (len ak mesiac nejaku zakazku obsahuje) */
-  const zkRows = zkMonthRows(y, m, null);
+  const zkRows = zkMonthRows(y, m, filt);
   if(zkRows.some(r=>r.id)){
     lines.push('');
     lines.push(csvLine(['SÚHRN PODĽA ZÁKAZIEK '+(m+1)+'/'+y]));
     lines.push(csvLine(['Zákazka','Odpracované (h)','Suma (€)']));
-    zkRows.forEach(r=>lines.push(csvLine([r.id?r.nazov:'Bez zákazky', num(r.h,2), num(r.c,2)])));
+    zkRows.forEach(r=>lines.push(csvLine([r.id?r.nazov:'Bez zákazky', csvNum(r.h), csvNum(r.c)])));
   }
 
   /* Zaznamy o vyplateni — nech je aj vo vytlacenom/exportovanom prehlade
      jasne vidno, ze bolo zaplatene, komu, kolko a kedy presne to majitel
      zaznamenal (nie len ktore dni to pokryva). */
-  const payRows = (S.payments||[]).slice().sort((a,b)=>(a.created_at||'').localeCompare(b.created_at||''));
+  /* len vyplaty, ktore pokryvaju aspon jeden den tohto mesiaca (a filtrovanu osobu) */
+  const mKey=y+'-'+pad(m+1);
+  const payRows = (S.payments||[]).filter(p=>(!filt||p.employee_id===filt) && (Array.isArray(p.dates)?p.dates:[]).some(d=>String(d).slice(0,7)===mKey))
+    .slice().sort((a,b)=>(a.created_at||'').localeCompare(b.created_at||''));
   if(payRows.length){
     lines.push('');
     lines.push(csvLine(['VYPLATENÉ (záznamy o výplatách)']));
@@ -2962,11 +2979,12 @@ function exportMonthCsv(){
       const e=empById(p.employee_id); if(!e) return;
       const dates=(Array.isArray(p.dates)?p.dates:[]).slice().sort();
       if(!dates.length) return;
+      const dmy2=x=>{ const d=new Date(String(x).slice(0,10)+'T00:00:00'); return pad(d.getDate())+'.'+pad(d.getMonth()+1)+'.'+d.getFullYear(); };
       const rangeLbl = dates.length<=1
-        ? fmtDay(dates[0])
-        : fmtDay(dates[0])+' – '+fmtDay(dates[dates.length-1])+' ('+dates.length+' dní)';
-      const when = p.created_at ? fmtDay(p.created_at)+' '+hhmm(p.created_at) : '';
-      lines.push(csvLine([e.name, rangeLbl, num(+p.amount||0,2), when]));
+        ? dmy2(dates[0])
+        : dmy2(dates[0])+' – '+dmy2(dates[dates.length-1])+' ('+dates.length+' dní)';
+      const when = p.created_at ? dmy2(p.created_at.slice(0,10))+' '+hhmm(p.created_at) : '';
+      lines.push(csvLine([e.name, rangeLbl, csvNum(+p.amount||0), when]));
     });
   }
 
@@ -3346,6 +3364,12 @@ function viewSettings(){
     </div>
     <p class="help" style="margin:10px 0 0">${t('empFixHint').replace('{n}', S.empOpravaMin||10)}</p>
   </div>`;
+  const firmPanel = `<div class="panel" style="margin-bottom:18px" data-test="firm-name-panel">
+    <label for="firm-name" class="eyebrow" style="display:block;margin-bottom:8px">${t('fnTitle')}</label>
+    <div style="display:flex;gap:8px;flex-wrap:wrap"><input id="firm-name" maxlength="100" value="${esc(S.firmName||'')}" placeholder="${esc(t('fnPh'))}" style="flex:1;min-width:180px;padding:12px">
+    <button class="btn" data-act="firm-name-save">${t('save')}</button></div>
+    <p class="help" style="margin:8px 0 0">${t('fnHint')}</p>
+  </div>`;
   const autoBreak = `<div class="panel" style="margin-bottom:18px" data-test="autobreak-panel">
     <div class="eyebrow" style="margin-bottom:10px">${t('abTitle')}</div>
     <div class="presets" style="grid-template-columns:1fr 1fr">
@@ -3371,7 +3395,7 @@ function viewSettings(){
       <button data-act="theme" data-v="light" aria-pressed="${S.theme==='light'}">${t('themeToLight')}</button>
     </div>
   </div>`;
-  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+mode+opravy+autoBreak+geo+zakazkyPanel()+qr+station+theme+accountPanel();
+  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+firmPanel+mode+opravy+autoBreak+geo+zakazkyPanel()+qr+station+theme+accountPanel();
 }
 /* ---------- platobne udaje pre vlastnika ---------- */
 /* Zamestnanec toto NIKDY nevidi — predplatne neplati on a emp_me mu ani
@@ -4666,7 +4690,8 @@ function printReportEmp(e, y, m){
   const byDate={};
   mine.forEach(s=>{ (byDate[s.date]=byDate[s.date]||[]).push(s); });
   const dash='–';
-  let sumH=0;
+  let sumH=0, sumPay=0;
+  const rate=+e.hourly_rate||0;
   let body='';
   for(let d=1; d<=last; d++){
     const key=`${y}-${pad(m+1)}-${pad(d)}`;
@@ -4678,13 +4703,15 @@ function printReportEmp(e, y, m){
       continue;
     }
     list.forEach(s=>{
-      const h=hoursOf(s);
+      if(!s.arrival) return;                       // naplanovana zmena bez prichodu
+      const h=shiftH(s);
+      sumPay+=shiftPay(s,rate);
       const br=breakHoursOf(s) + (typeof autoBreakHoursOf==='function' ? (+autoBreakHoursOf(s)||0) : 0);
       const zak=typeof zakazkaNameOf==='function' ? (zakazkaNameOf(s)||'') : '';
       sumH+=h;
       body+=`<tr><td class="d">${dateTxt}</td>
         <td class="n">${s.arrival?hhmm(s.arrival):dash}</td>
-        <td class="n">${s.departure?hhmm(s.departure):dash}</td>
+        <td class="n">${s.departure?hhmm(s.departure):esc(t('prRunning'))}</td>
         <td class="n">${br>0?num(br,2):dash}</td>
         <td class="n">${num(h,2)}</td>
         <td>${esc(zak)}</td>
@@ -4692,7 +4719,6 @@ function printReportEmp(e, y, m){
     });
   }
   const ab=(typeof absenceDaysOf==='function' ? absenceDaysOf(e.id, y, m) : null) || {};
-  const rate=+e.hourly_rate||0;
   const firm=S.firmName||S.userEmail||'Turno';
   return `<section class="pr-emp" data-test="pr-emp" data-emp="${esc(e.id)}">
     <div class="pr-head">
@@ -4701,7 +4727,8 @@ function printReportEmp(e, y, m){
       <div class="pr-month">${esc(T[S.lang].months[m])} ${y}</div>
     </div>
     <table>
-      <thead><tr><th>${esc(t('prDate'))}</th><th class="n">${esc(t('prArr'))}</th><th class="n">${esc(t('prDep'))}</th>
+      <thead><tr class="pr-rep"><th colspan="7">${esc(e.name)} · ${esc(T[S.lang].months[m])} ${y}</th></tr>
+        <tr><th>${esc(t('prDate'))}</th><th class="n">${esc(t('prArr'))}</th><th class="n">${esc(t('prDep'))}</th>
         <th class="n">${esc(t('prBreak'))}</th><th class="n">${esc(t('prWorked'))}</th>
         <th>${esc(t('prJob'))}</th><th>${esc(t('prNote'))}</th></tr></thead>
       <tbody>${body}</tbody>
@@ -4712,7 +4739,7 @@ function printReportEmp(e, y, m){
       <tr><td>${esc(t('prDoctor'))}</td><td class="n">${+ab.lekar||0}</td></tr>
       <tr><td>${esc(t('prSick'))}</td><td class="n">${+ab.pn||0}</td></tr>
       ${rate>0?`<tr><td>${esc(t('prRate'))}</td><td class="n">${num(rate,2)} ${cur()}/${esc(t('hUnit'))}</td></tr>
-      <tr class="pr-tot"><td>${esc(t('prSumPay'))}</td><td class="n">${money(sumH*rate)}</td></tr>`:''}
+      <tr class="pr-tot"><td>${esc(t('prSumPay'))}</td><td class="n">${money(sumPay)}</td></tr>`:''}
     </tbody></table>
     <div class="pr-foot">${esc(t('prFoot'))} ${esc(fmtDay(todayISO()))}</div>
   </section>`;
@@ -5053,6 +5080,14 @@ document.addEventListener('click',async ev=>{
       try{ await DB.saveAutoBreak({auto_break_on:on}); toast(t('saved')); }catch(e){ S.autoBreakOn=!on; dbErr(e); render(); }
       break;
     }
+    case 'firm-name-save': {
+      const v=((document.getElementById('firm-name')||{}).value||'').trim().slice(0,100);
+      if(el.disabled) break;
+      el.disabled=true;
+      try{ await DB.saveAutoBreak({nazov_firmy:v||null}); S.firmName=v; toast(t('saved')); render(); }
+      catch(e){ el.disabled=false; dbErr(e); }
+      break;
+    }
     case 'ab-save': {
       const hRaw=parseFloat(String((document.getElementById('ab-after')||{}).value||'').replace(',','.'));
       const mRaw=parseInt((document.getElementById('ab-min')||{}).value,10);
@@ -5110,12 +5145,13 @@ document.addEventListener('click',async ev=>{
       /* Ked plati okruh a clovek nema QR z plagatu, potrebujeme polohu.
          Prestavky nechavame bez overovania — clovek uz v praci je. */
       let pos=null;
-      const treba = S.geoOn && !S.qrScanned && (map[a]==='in' || map[a]==='out');
+      /* break_end: server overi polohu len ak by po dlhej prestavke (>90 min) vznikla nova zmena */
+      const treba = S.geoOn && !S.qrScanned && (map[a]==='in' || map[a]==='out' || map[a]==='break_end');
       if(treba){
         el.disabled=true; toast(t('geoLocating'));
         pos=await getPos();
         el.disabled=false;
-        if(!pos){
+        if(!pos && map[a]!=='break_end'){
           await refreshGeoPermState();
           if(S.geoPermState==='denied') toastLong(t('geoDeniedHelp'));
           else toast(t('geoNoFix'));

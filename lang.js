@@ -1257,3 +1257,13 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     zkErrInvalid:'Dieser Auftrag existiert nicht mehr. Seite neu laden.', zkErrNoShift:'Zuerst Kommen erfassen.'
   });
 })(window.LANGS);
+
+/* ============================================================
+   OPRAVY PO TESTOCH 12/2026 — SK / EN / DE
+   ============================================================ */
+(function(L){
+  const add=(c,o)=>Object.assign(L[c],o);
+  add('sk',{ fnTitle:'Názov firmy', fnPh:'napr. Kaviareň U Anny', fnHint:'Zobrazí sa v hlavičke tlačeného výkazu.', prRunning:'prebieha' });
+  add('en',{ fnTitle:'Business name', fnPh:'e.g. Anna’s Café', fnHint:'Shown in the header of the printed report.', prRunning:'in progress' });
+  add('de',{ fnTitle:'Name des Betriebs', fnPh:'z. B. Café Anna', fnHint:'Erscheint im Kopf des gedruckten Berichts.', prRunning:'läuft' });
+})(window.LANGS);
