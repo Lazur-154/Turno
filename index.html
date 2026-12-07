@@ -1107,6 +1107,8 @@ function planLabel(sh){
   if(!sh.plan_start && !sh.plan_end) return t('unplanned');
   return hm(sh.plan_start)+'\u2013'+hm(sh.plan_end);
 }
+/* desatinne cislo z pola: berie ciarku aj bodku ("9,5" = 9.5); prazdne/nezmysel = NaN */
+function parseDec(v){ const x=String(v??'').trim().replace(/\s/g,'').replace(',','.'); return /^-?\d*\.?\d+$/.test(x)?parseFloat(x):NaN; }
 function num(n,dec=2){
   const loc=(T[S.lang]&&T[S.lang].locale)||'sk-SK';
   return n.toLocaleString(loc,{minimumFractionDigits:dec,maximumFractionDigits:dec});
@@ -1461,6 +1463,11 @@ const DB = {
     if(!LIVE) return (MEM.nepritomnosti||[]).slice();
     const from = iso(addDays(new Date(),-430));
     return await sbop(()=>sb.from('nepritomnosti').select('id,employee_id,typ,od,do_dna,poznamka,stav,created_at,vybavene_at').gte('do_dna',from).order('od',{ascending:false})) || [];
+  },
+  async npOwnerAdd(row){
+    if(!LIVE){ const r={id:'np'+Date.now(), created_at:new Date().toISOString(), vybavene_at:new Date().toISOString(), ...row}; (MEM.nepritomnosti=MEM.nepritomnosti||[]).push(r); return r; }
+    const payload={...row}; if(S.ownerId) payload.owner_id=S.ownerId;
+    return await sbop(()=>sb.from('nepritomnosti').insert(payload).select('id,employee_id,typ,od,do_dna,poznamka,stav,created_at,vybavene_at').single());
   },
   async npSetStav(id, stav){
     if(!LIVE){ const r=(MEM.nepritomnosti||[]).find(x=>x.id===id); if(r){ r.stav=stav; r.vybavene_at=new Date().toISOString(); } return; }
@@ -2813,9 +2820,9 @@ function viewCal(){
       ${rows.length?`<table>
         <thead><tr><th>${t('person')}</th><th>${t('hours')}</th><th>${cur()}/${t('hUnit')}</th><th>${t('cost')}</th></tr></thead>
         <tbody>${rows.map(r=>`<tr data-test="mt-row" data-emp="${r.e.id}" data-h="${r.h.toFixed(4)}" data-c="${r.c.toFixed(4)}" data-rate="${+r.e.hourly_rate||0}">
-          <td>${esc(r.e.name)}</td><td>${num(r.h,1)}</td>
+          <td>${esc(r.e.name)}</td><td>${num(r.h,2)}</td>
           <td>${num(+r.e.hourly_rate||0,2)}</td><td>${money(r.c)}</td></tr>`).join('')}
-          <tr class="sum" data-test="mt-sum" data-h="${sumH.toFixed(4)}" data-c="${sumC.toFixed(4)}"><td>${t('total')}</td><td>${num(sumH,1)}</td><td></td><td>${money(sumC)}</td></tr>
+          <tr class="sum" data-test="mt-sum" data-h="${sumH.toFixed(4)}" data-c="${sumC.toFixed(4)}"><td>${t('total')}</td><td>${num(sumH,2)}</td><td></td><td>${money(sumC)}</td></tr>
         </tbody></table>`:`<div style="color:var(--bone-dim);font-size:14px">${t('noRecord')}</div>`}
     </div>${npMonthPanel(y,m)}${zkMonthPanel()}${opravyPanel()}`;
 }
@@ -3289,7 +3296,7 @@ function viewPeople(){
           ${npPersonLine(e)}
         </div>
         <div class="rate-edit">
-          <input type="number" step="0.10" min="0" value="${(+e.hourly_rate||0).toFixed(2)}"
+          <input type="text" inputmode="decimal" autocomplete="off" step="0.10" min="0" value="${(+e.hourly_rate||0).toFixed(2)}"
             data-act="rate" data-id="${e.id}" data-test="rate-input" aria-label="${t('rate')}">
           <span>${cur()}/${t('hUnit')}</span>
         </div>
@@ -3312,13 +3319,13 @@ function rolyPanel(){
     <p class="help" style="margin:0 0 10px">${t('rolesHint')}</p>
     ${(S.roly||[]).length ? (S.roly||[]).map(r=>`<div class="rola-item" data-test="rola-item">
         <span class="rola-name">${esc(r.nazov)}</span>
-        <span class="rate-edit"><input type="number" step="0.10" min="0" value="${(+r.sadzba||0).toFixed(2)}" data-act="rola-rate" data-id="${r.id}" aria-label="${t('rate')}"><span>${cur()}/${t('hUnit')}</span></span>
+        <span class="rate-edit"><input type="text" inputmode="decimal" autocomplete="off" step="0.10" min="0" value="${(+r.sadzba||0).toFixed(2)}" data-act="rola-rate" data-id="${r.id}" aria-label="${t('rate')}"><span>${cur()}/${t('hUnit')}</span></span>
         <button class="sr-del" data-act="rola-del" data-id="${r.id}" aria-label="${t('remove')}">🗑</button>
       </div>`).join('') : `<p class="help" style="margin:0 0 8px">${t('rolesEmpty')}</p>`}
     <div class="rola-add">
       <input id="rola-new-name" list="rola-presets" placeholder="${t('roleNewPh')}" autocomplete="off" aria-label="${t('roleLbl')}">
       <datalist id="rola-presets">${presets.map(p=>`<option value="${esc(p)}">`).join('')}</datalist>
-      <input id="rola-new-rate" type="number" step="0.10" min="0" placeholder="${cur()}/${t('hUnit')}" aria-label="${t('rate')}">
+      <input id="rola-new-rate" type="text" inputmode="decimal" autocomplete="off" step="0.10" min="0" placeholder="${cur()}/${t('hUnit')}" aria-label="${t('rate')}">
       <button class="btn" data-act="rola-add">${t('add')}</button>
     </div>
   </div>`;
@@ -3383,7 +3390,7 @@ function viewSettings(){
       </div>
       <button class="btn" data-act="ab-save">${t('abSave')}</button>
     </div>
-    <p class="help" style="margin:10px 0 0">${t('abHint').replace('{h}', num(S.autoBreakAfterH, S.autoBreakAfterH%1?1:0)).replace('{m}', S.autoBreakMin)}</p>
+    <p class="help" style="margin:10px 0 0">${t('abHint').replace('{h}', num(S.autoBreakAfterH, S.autoBreakAfterH%1?1:0)).replace(/\{m\}/g, S.autoBreakMin)}</p>
   </div>`;
   const geo = geoPanel();
   const qr = qrPanel();
@@ -4260,7 +4267,7 @@ function npPersonLine(e){
   const cnt=(S.nepritomnosti||[]).filter(n=>n.employee_id===e.id).length;
   return `<div class="pcode" style="margin-top:6px" data-test="np-person">${t('npZostatok')} ${y}: <b>${npN(b.zostatok)}</b> / ${npN(b.narok)} ${t('npDni')}</div>
     <div class="rola-item" style="border-bottom:0;padding:2px 0">
-      <span class="rate-edit"><input type="number" step="0.5" min="0" max="366" value="${npN(b.narok).replace(',','.')}" data-act="np-narok" data-id="${e.id}" aria-label="${t('npNarok')}"><span>${t('npNarok')}</span></span>
+      <span class="rate-edit"><input type="text" inputmode="decimal" autocomplete="off" step="0.5" min="0" max="366" value="${npN(b.narok).replace(',','.')}" data-act="np-narok" data-id="${e.id}" aria-label="${t('npNarok')}"><span>${t('npNarok')}</span></span>
       <button class="linkish" data-act="np-emp" data-id="${e.id}">${t('npTitle')}${cnt?` (${cnt})`:''}</button>
     </div>`;
 }
@@ -4273,6 +4280,19 @@ function npEmpModalBody(id){
       <button class="sheet-x" data-act="close" aria-label="${t('close')}">✕</button></div>
     <p class="help">${t('npZostatok')} ${y}: <b>${npN(b.zostatok)}</b> / ${npN(b.narok)} ${t('npDni')} (${t('npCerpane')} ${npN(b.cerpane)})</p>
     ${list.length ? list.map(n=>npRow(n,false)).join('') : `<p class="help">${t('npZiadne')}</p>`}
+    <details class="acc-det" style="margin-top:12px" data-test="np-owner-add">
+      <summary>+ ${t('npOwnerAdd')}</summary>
+      <div class="frow" style="margin-top:10px">
+        <div><label for="npo-typ">${t('npTyp')}</label><select id="npo-typ" style="padding:12px;width:100%">
+          <option value="dovolenka">${t('npTypDovolenka')}</option><option value="lekar">${t('npTypLekar')}</option><option value="pn">${t('npTypPn')}</option></select></div>
+      </div>
+      <div class="frow" style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+        <div><label for="npo-od">${t('npOd')}</label><input id="npo-od" type="date" style="padding:12px;width:100%"></div>
+        <div><label for="npo-do">${t('npDo')}</label><input id="npo-do" type="date" style="padding:12px;width:100%"></div>
+      </div>
+      <div><label for="npo-pozn">${t('npPoznamka')}</label><input id="npo-pozn" maxlength="500" style="padding:12px;width:100%"></div>
+      <button class="btn" style="margin-top:10px;width:100%" data-act="np-owner-save" data-id="${id}">${t('npOwnerSave')}</button>
+    </details>
     <p class="help" style="margin-top:12px">${t('npPravidlo')}</p>
   </div></div>`;
 }
@@ -4536,7 +4556,7 @@ function openPersonModal(){
         <option value="">${t('roleNone')}</option>
         ${(S.roly||[]).map(r=>`<option value="${r.id}" data-rate="${(+r.sadzba||0).toFixed(2)}">${esc(r.nazov)} (${num(+r.sadzba||0,2)} ${cur()}/${t('hUnit')})</option>`).join('')}
       </select></div>
-      <div><label for="p-rate">${t('rate')} (${cur()}/${t('hUnit')})</label><input id="p-rate" type="number" step="0.10" min="0" value="6.50" class="mono"></div>
+      <div><label for="p-rate">${t('rate')} (${cur()}/${t('hUnit')})</label><input id="p-rate" type="text" inputmode="decimal" autocomplete="off" step="0.10" min="0" value="6.50" class="mono"></div>
     </div>
     <div class="sheet-act">
       <button class="btn ghost" data-act="close">${t('cancel')}</button>
@@ -4690,6 +4710,16 @@ function printReportEmp(e, y, m){
   const byDate={};
   mine.forEach(s=>{ (byDate[s.date]=byDate[s.date]||[]).push(s); });
   const dash='–';
+  /* schvalene neprítomnosti -> oznacenie dna v riadku (dovolenka len po–pi, ako sa pocita) */
+  const npDay={};
+  const abL=(typeof absenceDaysOf==='function' ? (absenceDaysOf(e.id, y, m)||{}).list : null) || [];
+  abL.forEach(x=>{
+    for(let d=new Date(x.od+'T00:00:00'); d<=new Date(x.do_dna+'T00:00:00'); d.setDate(d.getDate()+1)){
+      if(d.getFullYear()!==y || d.getMonth()!==m) continue;
+      if(x.typ==='dovolenka' && (d.getDay()===0||d.getDay()===6)) continue;
+      npDay[iso(d)]=npTypLabel(x.typ);
+    }
+  });
   let sumH=0, sumPay=0;
   const rate=+e.hourly_rate||0;
   let body='';
@@ -4698,8 +4728,8 @@ function printReportEmp(e, y, m){
     const dn=T[S.lang].dows[(new Date(y,m,d).getDay()+6)%7];
     const dateTxt=`${esc(dn)} ${pad(d)}.${pad(m+1)}.`;
     const list=byDate[key]||[];
-    if(!list.length){
-      body+=`<tr><td class="d">${dateTxt}</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>`;
+    if(!list.filter(s=>s.arrival).length){
+      body+=`<tr><td class="d">${dateTxt}</td><td></td><td></td><td></td><td></td><td></td><td>${npDay[key]?`<b>${esc(npDay[key])}</b>`:''}</td></tr>`;
       continue;
     }
     list.forEach(s=>{
@@ -4715,7 +4745,7 @@ function printReportEmp(e, y, m){
         <td class="n">${br>0?num(br,2):dash}</td>
         <td class="n">${num(h,2)}</td>
         <td>${esc(zak)}</td>
-        <td>${esc(s.poznamka||'')}</td></tr>`;
+        <td>${npDay[key]?`<b>${esc(npDay[key])}</b> `:''}${esc(s.poznamka||'')}</td></tr>`;
     });
   }
   const ab=(typeof absenceDaysOf==='function' ? absenceDaysOf(e.id, y, m) : null) || {};
@@ -5102,8 +5132,10 @@ document.addEventListener('click',async ev=>{
     }
     case 'rola-add': {
       const name=((document.getElementById('rola-new-name')||{}).value||'').trim();
-      const rate=Math.max(0, parseFloat((document.getElementById('rola-new-rate')||{}).value)||0);
-      if(!name){ toast(t('nameRequired')); break; }
+      const rRaw=((document.getElementById('rola-new-rate')||{}).value||'').trim();
+      const rate=rRaw===''?0:parseDec(rRaw);
+      if(!name){ toast(t('titleRequired')); break; }
+      if(!(rate>=0 && rate<=500)){ toast(t('errNumber')); break; }
       if((S.roly||[]).some(r=>r.nazov.toLowerCase()===name.toLowerCase())){ toast(t('errDuplicate')); break; }
       el.disabled=true;
       try{
@@ -5397,7 +5429,7 @@ document.addEventListener('click',async ev=>{
       const latV=(document.getElementById('zk-lat')||{}).value, lonV=(document.getElementById('zk-lon')||{}).value;
       const geo_lat=latV===''||latV==null?null:Number(latV), geo_lon=lonV===''||lonV==null?null:Number(lonV);
       const geo_radius=Math.min(5000, Math.max(20, parseInt((document.getElementById('zk-radius')||{}).value,10)||100));
-      if(!nazov){ toast(t('nameRequired')); break; }
+      if(!nazov){ toast(t('titleRequired')); break; }
       if((S.zakazky||[]).some(z=>z.id!==id && z.aktivna!==false && z.nazov.toLowerCase()===nazov.toLowerCase())){ toast(t('errDuplicate')); break; }
       const row={nazov, adresa, geo_lat, geo_lon, geo_radius};
       el.disabled=true;
@@ -5689,8 +5721,10 @@ document.addEventListener('click',async ev=>{
       if(!nameEl) return; // modal uz zatvorene (napr. dvojity klik) — nic nerob
       const name=(nameEl.value||'').trim();
       const rolaId=(document.getElementById('p-rola')||{}).value||null;
-      const rate=parseFloat(document.getElementById('p-rate').value)||0;
+      const rRaw=(document.getElementById('p-rate').value||'').trim();
+      const rate=rRaw===''?0:parseDec(rRaw);
       if(!name){toast(t('nameRequired'));return;}
+      if(!(rate>=0 && rate<=500)){toast(t('errNumber'));return;}
       el.disabled=true; // zabrani dvojitemu odoslaniu pri pomalej sieti / dvojitom kliku
       try{
         const e=await DB.addEmployee({name,rola_id:rolaId||null,hourly_rate:rate,access_code:makeCode()});
@@ -5840,6 +5874,23 @@ document.addEventListener('click',async ev=>{
       break;
     }
     case 'np-emp': openModal(npEmpModalBody(el.dataset.id)); break;
+    case 'np-owner-save': {
+      const empId=el.dataset.id;
+      const typ=(document.getElementById('npo-typ')||{}).value||'dovolenka';
+      const od=(document.getElementById('npo-od')||{}).value||'', dd=(document.getElementById('npo-do')||{}).value||'';
+      const pozn=((document.getElementById('npo-pozn')||{}).value||'').trim().slice(0,500)||null;
+      if(!od || !dd || od>dd){ toast(t('npErrDatumy')); break; }
+      if(npDays(od,dd,false)>366){ toast(t('npErrDlho')); break; }
+      if(el.disabled) break;
+      el.disabled=true;
+      try{
+        const r=await DB.npOwnerAdd({employee_id:empId, typ, od, do_dna:dd, poznamka:pozn, stav:'schvalena'});
+        if(r) (S.nepritomnosti=S.nepritomnosti||[]).unshift(r);
+        toast(t('saved'));
+        openModal(npEmpModalBody(empId)); render();
+      }catch(e){ el.disabled=false; dbErr(e); }
+      break;
+    }
     case 'np-ok': case 'np-no': {
       const id=el.dataset.id, stav = a==='np-ok' ? 'schvalena' : 'zamietnuta';
       if(el.disabled) break;
@@ -5883,7 +5934,8 @@ document.addEventListener('change',async ev=>{
     return;
   }
   if(el.dataset&&el.dataset.act==='rate'){
-    const v=parseFloat(el.value)||0;
+    const v=parseDec(el.value);
+    if(!(v>=0 && v<=500)){ toast(t('errNumber')); render(); return; }
     try{
       await DB.updateEmployee(el.dataset.id,{hourly_rate:v});
       const e=empById(el.dataset.id); if(e)e.hourly_rate=v;
@@ -5915,7 +5967,8 @@ document.addEventListener('change',async ev=>{
     return;
   }
   if(el.dataset&&el.dataset.act==='rola-rate'){
-    const v=Math.max(0, parseFloat(el.value)||0);
+    const v=parseDec(el.value);
+    if(!(v>=0 && v<=500)){ toast(t('errNumber')); render(); return; }
     try{
       await DB.updateRola(el.dataset.id,{sadzba:v});
       const r=rolaById(el.dataset.id); if(r) r.sadzba=v;
@@ -5924,7 +5977,8 @@ document.addEventListener('change',async ev=>{
     return;
   }
   if(el.dataset&&el.dataset.act==='np-narok'){
-    const v=Math.min(366, Math.max(0, parseFloat(String(el.value).replace(',','.'))||0));
+    const v=parseDec(el.value);
+    if(!(v>=0 && v<=366)){ toast(t('errNumber')); render(); return; }
     try{
       await DB.updateEmployee(el.dataset.id,{dovolenka_narok:v});
       const e=empById(el.dataset.id); if(e) e.dovolenka_narok=v;
