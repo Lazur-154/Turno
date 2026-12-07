@@ -884,14 +884,16 @@ function punchErr(e){
   if(m.indexOf('zly_cas')>=0) return t('badTime');
   if(m.indexOf('not latest shift')>=0) return t('errFixTooLate');
   if(m.indexOf('prilis_daleko')>=0){
-    const d = (m.match(/prilis_daleko:(\d+)/)||[])[1];
-    return t('geoTooFar').replace('{m}', d||'?').replace('{r}', S.geoRadius);
+    const mm = m.match(/prilis_daleko:(\d+)(?::(\d+))?/)||[];
+    return t('geoTooFar').replace('{m}', mm[1]||'?').replace('{r}', mm[2]||S.geoRadius);
   }
   if(m.indexOf('mimo_oblasti')>=0) return t('geoOutsideArea');
   if(m.indexOf('poloha_chyba')>=0) return t('geoNoFix');
   if(m.indexOf('zly_qr')>=0) return t('qrBad');
   if(m.indexOf('miesto_nenastavene')>=0) return t('geoWarnNoPlace');
   if(m.indexOf('zly_kod')>=0) return t('badCode');
+  if(m.indexOf('zakazka_neplatna')>=0) return t('zkErrInvalid');
+  if(m.indexOf('ziadna_otvorena_zmena')>=0) return t('zkErrNoShift');
   return t('readOnlyNote');
 }
 function getPos(timeoutMs){
@@ -1331,6 +1333,40 @@ const DB = {
     if(data && data.error) throw new Error(data.error);
     return data;
   },
+  /* --- zakazky (prace mimo dielne) --- */
+  async loadZakazky(){
+    if(!LIVE) return (MEM.zakazky||[]).slice();
+    return await sbop(()=>sb.from('zakazky').select('id,nazov,adresa,geo_lat,geo_lon,geo_radius,aktivna,created_at').order('nazov')) || [];
+  },
+  async addZakazka(row){
+    if(!LIVE){ const z={id:'z'+Date.now(), aktivna:true, geo_radius:100, ...row}; (MEM.zakazky=MEM.zakazky||[]).push(z); return z; }
+    return sbop(()=>sb.from('zakazky').insert({...row, owner_id:S.ownerId}).select('id,nazov,adresa,geo_lat,geo_lon,geo_radius,aktivna,created_at').single());
+  },
+  async updateZakazka(id, patch){
+    if(!LIVE){ const z=(MEM.zakazky||[]).find(x=>x.id===id); if(z) Object.assign(z,patch); return; }
+    await sbop(()=>sb.from('zakazky').update(patch).eq('id',id));
+  },
+  async empZakazky(code){
+    if(!LIVE){
+      const me=MEM.employees.find(e=>String(e.access_code)===code);
+      return {zakazky:(MEM.zakazky||[]).filter(z=>z.aktivna!==false).map(z=>({id:z.id,nazov:z.nazov,adresa:z.adresa,gps:z.geo_lat!=null})),
+        zmeny:MEM.shifts.filter(s=>me&&s.employee_id===me.id&&s.zakazka_id).map(s=>({id:s.id,zakazka_id:s.zakazka_id}))};
+    }
+    const data = await sbop(()=>sb.rpc('emp_zakazky',{p_code:code}));
+    if(data && data.error) throw new Error(data.error);
+    return data||{zakazky:[],zmeny:[]};
+  },
+  async empNastavZakazku(code, zakazkaId){
+    if(!LIVE){
+      const me=MEM.employees.find(e=>String(e.access_code)===code);
+      const sh=MEM.shifts.find(x=>me&&x.employee_id===me.id&&x.arrival&&!x.departure);
+      if(!sh) throw new Error('ziadna_otvorena_zmena');
+      sh.zakazka_id=zakazkaId||null; return {id:sh.id, zakazka_id:sh.zakazka_id};
+    }
+    const data = await sbop(()=>sb.rpc('emp_nastav_zakazku',{p_code:code, p_zakazka_id:zakazkaId||null}));
+    if(data && data.error) throw new Error(data.error);
+    return data;
+  },
   async empUpravCas(code, shiftId, arrival, departure){
     if(!LIVE){
       const sh=MEM.shifts.find(x=>x.id===shiftId); if(sh){ sh.arrival=arrival; sh.departure=departure; } return sh;
@@ -1568,7 +1604,7 @@ const DB = {
      Klient tomu neveri — rozhoduje databaza. */
   /* Zamestnanec prisel bez naplanovanej zmeny. Zmenu zalozi databaza,
      ktora zaroven overi, ze to vlastnik povolil. */
-  async empStart(code, pos, qr){
+  async empStart(code, pos, qr, zk){
     if(!LIVE){
       if(MEM.settings.punch_mode!=='self') throw new Error('not allowed');
       const me=MEM.employees.find(e=>String(e.access_code)===code);
@@ -1577,14 +1613,14 @@ const DB = {
       if(open) throw new Error('already on shift');
       const sh={id:'s'+Date.now(),employee_id:me.id,date:todayISO(),
                 plan_start:null,plan_end:null,arrival:new Date().toISOString(),
-                departure:null,breaks:[]};
+                departure:null,breaks:[],zakazka_id:zk||null};
       MEM.shifts.push(sh); return sh;
     }
     /* emp_start_geo overi polohu / QR z plagatu rovnako ako emp_punch_geo —
        predtym sa prichodom bez planu dalo GPS kontrole vyhnut. */
     const data = await sbop(()=>sb.rpc('emp_start_geo',{p_code:code,
       p_lat:(pos&&pos.lat)??null, p_lon:(pos&&pos.lon)??null,
-      p_acc:(pos&&pos.acc)??null, p_qr:qr||null}));
+      p_acc:(pos&&pos.acc)??null, p_qr:qr||null, p_zakazka_id:zk||null}));
     if(data && data.error) throw new Error(data.error);
     return (Array.isArray(data)?data[0]:data)||null;
   },
@@ -1594,12 +1630,13 @@ const DB = {
      povodna zmena sa uzavrie presne v 90. minute (nie teraz — inak by mu
      to zapisalo hodinovu-a-polovu prestavku) a rovno zacne NOVA zmena —
      preto vtedy pole obsahuje obe. Volajuci to musi oba riadky ulozit. */
-  async empPunch(code, shiftId, action, pos, qr){
+  async empPunch(code, shiftId, action, pos, qr, zk){
     if(!LIVE){
       if(MEM.settings.punch_mode!=='self') throw new Error('not allowed');
       const sh=MEM.shifts.find(x=>x.id===shiftId);
       const me=MEM.employees.find(e=>String(e.access_code)===code);
       if(!sh||!me||sh.employee_id!==me.id||sh.date!==todayISO()) throw new Error('not allowed');
+      if(zk) sh.zakazka_id=zk;
       const CUTOFF_MS=90*60000;
       const now=new Date(), nowIso=now.toISOString();
       const list=Array.isArray(sh.breaks)?sh.breaks.slice():[];
@@ -1638,7 +1675,7 @@ const DB = {
     const data = await sbop(()=>sb.rpc('emp_punch_geo',{
       p_code:code, p_shift:shiftId, p_action:action,
       p_lat:(pos&&pos.lat)??null, p_lon:(pos&&pos.lon)??null,
-      p_acc:(pos&&pos.acc)??null, p_qr:qr||null}));
+      p_acc:(pos&&pos.acc)??null, p_qr:qr||null, p_zakazka_id:zk||null}));
     if(data && data.error) throw new Error(data.error);
     return data||null;
   },
@@ -1735,6 +1772,131 @@ function rolaName(e){ const r=e&&rolaById(e.rola_id); return r ? r.nazov : ''; }
 /* Predvolene nazvy rol na rychle pridanie (len navrh, da sa prepisat). */
 function rolaPresets(){ return String(t('rolePresets')).split(',').map(x=>x.trim()).filter(Boolean); }
 
+/* ---------- ZAKAZKY (prace mimo dielne) ----------
+   Majitel: S.zakazky = vsetky (aj archivovane). Zamestnanec: S.zakazky = len aktivne
+   z emp_zakazky (bez suradnic, len priznak gps). Jedna zmena = jedna zakazka. */
+function zakazkaById(id){ return id ? ((S.zakazky||[]).find(z=>z.id===id) || null) : null; }
+function zakazkaNameOf(sh){ const z=sh&&zakazkaById(sh.zakazka_id); return z ? z.nazov : ''; }
+function zkActive(){ return (S.zakazky||[]).filter(z=>z.aktivna!==false); }
+function zkOptions(sel, inclId){
+  const list=zkActive().slice();
+  const extra=inclId && !list.some(z=>z.id===inclId) ? zakazkaById(inclId) : null;
+  if(extra) list.push(extra);
+  return `<option value="">${t('zkNone')}</option>`+list.map(z=>
+    `<option value="${z.id}" ${z.id===sel?'selected':''}>${esc(z.nazov)}${z.aktivna===false?' ('+t('archivedTag')+')':''}</option>`).join('');
+}
+/* zamestnanec: zoznam zakaziek + zakazka_id jeho zmien (emp_shifts ho nevracia) */
+async function loadEmpZakazky(code){
+  const r=await DB.empZakazky(code);
+  S.zakazky=(r&&Array.isArray(r.zakazky))?r.zakazky:[];
+  const map={}; ((r&&r.zmeny)||[]).forEach(x=>{ map[x.id]=x.zakazka_id; });
+  (S.shifts||[]).forEach(s=>{ if(map[s.id]!==undefined) s.zakazka_id=map[s.id]; });
+  try{ S.zkPick=localStorage.getItem('turno_zk_pick')||''; }catch(e){ S.zkPick=''; }
+  if(S.zkPick && !zakazkaById(S.zkPick)) S.zkPick='';
+}
+function zkMyOpenShift(){
+  const me=S.me; if(!me) return null;
+  return (S.shifts||[]).filter(s=>s.employee_id===me.id && s.arrival && !s.departure)
+    .sort((a,b)=>(b.arrival||'').localeCompare(a.arrival||''))[0] || null;
+}
+/* viewMine: vyber aktualnej zakazky (pred prichodom = predvolba, pocas zmeny = prepnutie) */
+function zkMineBlock(){
+  if(S.punchMode!=='self' || !zkActive().length) return '';
+  const open=zkMyOpenShift();
+  const cur=open ? (open.zakazka_id||'') : (S.zkPick||'');
+  return `<div class="panel" style="margin-bottom:16px" data-test="zk-mine">
+    <label for="zk-mine-sel" class="eyebrow" style="display:block;margin-bottom:8px">${t('zkCurrent')}</label>
+    <select id="zk-mine-sel" class="langsel" data-act="zk-mine" style="width:100%;min-height:44px">${zkOptions(cur, open&&open.zakazka_id)}</select>
+    <p class="help" style="margin:8px 0 0">${open?t('zkMineHintOn'):t('zkMineHintOff')}</p>
+  </div>`;
+}
+/* odchod: potvrdenie zakazky */
+function zkOutModalBody(id){
+  const sh=S.shifts.find(x=>x.id===id); if(!sh) return '';
+  return `<div class="scrim" data-act="scrim"><div class="sheet">
+    <div class="sheet-head"><h3>${t('leave')}</h3>
+      <button class="sheet-x" data-act="close" aria-label="${t('cancel')}">✕</button></div>
+    <label for="zk-out-sel">${t('zkPickOut')}</label>
+    <select id="zk-out-sel" style="padding:14px;width:100%">${zkOptions(sh.zakazka_id||'', sh.zakazka_id)}</select>
+    <div class="sheet-act">
+      <button class="btn ghost" data-act="close">${t('cancel')}</button>
+      <button class="btn" data-act="my-out" data-id="${id}" data-zkok="1">${t('leave')}</button>
+    </div>
+  </div></div>`;
+}
+/* majitel: zoznam zakaziek v Nastaveniach */
+function zakazkyPanel(){
+  const all=S.zakazky||[];
+  const act=all.filter(z=>z.aktivna!==false), arch=all.filter(z=>z.aktivna===false);
+  const row=z=>`<div class="rola-item" data-test="zk-item">
+      <span class="rola-name">${esc(z.nazov)}${z.adresa?`<br><span class="help" style="margin:0">${esc(z.adresa)}</span>`:''}${z.geo_lat!=null?`<br><span class="help" style="margin:0">📍 ${z.geo_radius||100} m</span>`:''}</span>
+      ${z.aktivna===false
+        ? `<button class="btn ghost" data-act="zk-restore" data-id="${z.id}">${t('restoreBtn')}</button>`
+        : `<button class="btn ghost" data-act="zk-edit" data-id="${z.id}">${t('zkEdit')}</button>
+           <button class="btn ghost" data-act="zk-arch" data-id="${z.id}">${t('zkArchive')}</button>`}
+    </div>`;
+  return `<div class="panel" style="margin-bottom:18px" data-test="zk-panel">
+    <div class="eyebrow" style="margin-bottom:8px">${t('zkTitle')}</div>
+    <p class="help" style="margin:0 0 10px">${t('zkHint')}</p>
+    ${act.length ? act.map(row).join('') : `<p class="help" style="margin:0 0 8px">${t('zkEmpty')}</p>`}
+    <button class="btn" data-act="zk-new" style="margin-top:8px">+ ${t('zkAdd')}</button>
+    ${arch.length?`<details style="margin-top:12px"><summary class="linkish" style="min-height:44px">${t('zkArchived')} (${arch.length})</summary>${arch.map(row).join('')}</details>`:''}
+  </div>`;
+}
+function zkModalBody(id){
+  const z=zakazkaById(id)||{};
+  const has=z.geo_lat!=null && z.geo_lon!=null;
+  return `<div class="scrim" data-act="scrim"><div class="sheet">
+    <div class="sheet-head"><h3>${id?t('zkEdit'):t('zkAdd')}</h3>
+      <button class="sheet-x" data-act="close" aria-label="${t('cancel')}">✕</button></div>
+    <div class="fg">
+      <div><label for="zk-name">${t('zkName')}</label><input id="zk-name" maxlength="80" value="${esc(z.nazov||'')}" style="padding:14px"></div>
+      <div><label for="zk-addr">${t('zkAddr')}</label><input id="zk-addr" maxlength="200" value="${esc(z.adresa||'')}" style="padding:14px"></div>
+      <div>
+        <label>${t('zkGps')}</label>
+        <p class="help" style="margin:0 0 8px">${t('zkGpsHint')}</p>
+        <input type="hidden" id="zk-lat" value="${has?z.geo_lat:''}"><input type="hidden" id="zk-lon" value="${has?z.geo_lon:''}">
+        <div class="paygrid" style="margin-bottom:10px"><span>${t('geoPlace')}</span><b id="zk-pt">${has?esc((+z.geo_lat).toFixed(5)+', '+(+z.geo_lon).toFixed(5)):t('geoNotSet')}</b></div>
+        <div class="presets" style="grid-template-columns:1fr 1fr;margin-bottom:10px">
+          <button class="btn ghost" data-act="zk-here">${t('geoUseHere')}</button>
+          <button class="btn ghost" data-act="zk-clear-pt">${t('zkClearPt')}</button>
+        </div>
+        <label for="zk-radius">${t('geoRadius')} (m)</label>
+        <input id="zk-radius" type="number" min="20" max="5000" step="10" value="${z.geo_radius||100}" style="padding:14px">
+      </div>
+    </div>
+    <div class="sheet-act">
+      <button class="btn ghost" data-act="close">${t('cancel')}</button>
+      <button class="btn" data-act="zk-save" data-id="${id||''}">${t('save')}</button>
+    </div>
+  </div></div>`;
+}
+/* hodiny podla zakazky za mesiac (respektuje filter cloveka) */
+function zkMonthRows(y, m, filt){
+  const by={};
+  S.shifts.forEach(s=>{
+    if(filt && s.employee_id!==filt) return;
+    const d=new Date(s.date+'T00:00:00');
+    if(d.getFullYear()!==y || d.getMonth()!==m) return;
+    const e=empById(s.employee_id); if(!e) return;
+    const k=s.zakazka_id||'';
+    const h=hoursOf(s);
+    const r=by[k]||(by[k]={id:k, nazov:k?(zakazkaNameOf(s)||'?'):t('zkNone'), h:0, c:0});
+    r.h+=h; r.c+=h*(+e.hourly_rate||0);
+  });
+  return Object.values(by).filter(r=>r.h>0).sort((a,b)=>(a.id===''?1:0)-(b.id===''?1:0) || a.nazov.localeCompare(b.nazov,'sk'));
+}
+function zkMonthPanel(){
+  const c=S.calCursor, y=c.getFullYear(), m=c.getMonth();
+  const rows=zkMonthRows(y, m, S.calFilter);
+  if(!rows.some(r=>r.id)) return '';
+  return `<div class="panel" style="margin-top:18px" data-test="zk-month">
+    <div class="eyebrow" style="margin-bottom:10px">${t('zkMonthTitle')}</div>
+    <table><thead><tr><th>${t('zkCol')}</th><th>${t('hours')}</th><th>${t('cost')}</th></tr></thead>
+    <tbody>${rows.map(r=>`<tr data-test="zk-month-row"><td>${esc(r.nazov)}</td><td>${num(r.h,1)}</td><td>${money(r.c)}</td></tr>`).join('')}</tbody></table>
+  </div>`;
+}
+
 function rememberUser(u){
   if(!u) return;
   S.ownerId = u.id;
@@ -1757,14 +1919,16 @@ async function loadOwnerData(){
     st = await DB.loadSettings(true);
   }
   applySettings(st);
-  const [emps, shifts, notes, pays, roly, opravy] = await Promise.all([
+  const [emps, shifts, notes, pays, roly, opravy, zakazky] = await Promise.all([
     DB.loadAllEmployees(),
     DB.loadShifts(),
     DB.loadNotes().catch(()=>[]),
     DB.loadPayments().catch(()=>[]),
     DB.loadRoly().catch(()=>[]),
-    DB.loadOpravy().catch(()=>[])
+    DB.loadOpravy().catch(()=>[]),
+    DB.loadZakazky().catch(()=>[])
   ]);
+  S.zakazky = zakazky || [];
   S.roly = roly || [];
   S.opravy = opravy || [];
   S.employees = emps.filter(e=>!e.removed_at);
@@ -2515,7 +2679,7 @@ function viewCal(){
           <td>${num(+r.e.hourly_rate||0,2)}</td><td>${money(r.c)}</td></tr>`).join('')}
           <tr class="sum" data-test="mt-sum" data-h="${sumH.toFixed(4)}" data-c="${sumC.toFixed(4)}"><td>${t('total')}</td><td>${num(sumH,1)}</td><td></td><td>${money(sumC)}</td></tr>
         </tbody></table>`:`<div style="color:var(--bone-dim);font-size:14px">${t('noRecord')}</div>`}
-    </div>${opravyPanel()}`;
+    </div>${zkMonthPanel()}${opravyPanel()}`;
 }
 /* Co si zamestnanci sami opravili (vratenie odchodu, uprava casu) — kto, kedy, z coho na co. */
 function opravyPanel(){
@@ -2599,7 +2763,7 @@ function exportMonthCsv(){
     .sort((a,b)=> a.e.name.localeCompare(b.e.name,'sk') || a.s.date.localeCompare(b.s.date));
 
   const lines=[];
-  lines.push(csvLine(['Meno','Dátum','Príchod','Odchod','Prestávka (h)','Odpracované (h)','Sadzba (€/h)','Suma (€)','Vyplatené','Vyplatené kedy (dátum a čas)']));
+  lines.push(csvLine(['Meno','Dátum','Príchod','Odchod','Prestávka (h)','Odpracované (h)','Sadzba (€/h)','Suma (€)','Vyplatené','Vyplatené kedy (dátum a čas)','Zákazka']));
   inMonth.forEach(({s,e})=>{
     const h=hoursOf(s), br=breakHoursOf(s), rate=+e.hourly_rate||0;
     const dd=new Date(s.date+'T00:00:00');
@@ -2611,7 +2775,8 @@ function exportMonthCsv(){
       s.departure ? hhmm(s.departure) : '',
       num(br,2), num(h,2), num(rate,2), num(h*rate,2),
       pay ? 'Áno' : 'Nie',
-      pay ? fmtDay(pay.created_at)+' '+hhmm(pay.created_at) : ''
+      pay ? fmtDay(pay.created_at)+' '+hhmm(pay.created_at) : '',
+      zakazkaNameOf(s)
     ]));
   });
 
@@ -2632,6 +2797,15 @@ function exportMonthCsv(){
     lines.push(csvLine([e.name, num(h,2), num(c2,2)]));
   });
   lines.push(csvLine(['Spolu', num(sumH,2), num(sumC,2)]));
+
+  /* Suhrn podla zakaziek (len ak mesiac nejaku zakazku obsahuje) */
+  const zkRows = zkMonthRows(y, m, null);
+  if(zkRows.some(r=>r.id)){
+    lines.push('');
+    lines.push(csvLine(['SÚHRN PODĽA ZÁKAZIEK '+(m+1)+'/'+y]));
+    lines.push(csvLine(['Zákazka','Odpracované (h)','Suma (€)']));
+    zkRows.forEach(r=>lines.push(csvLine([r.id?r.nazov:'Bez zákazky', num(r.h,2), num(r.c,2)])));
+  }
 
   /* Zaznamy o vyplateni — nech je aj vo vytlacenom/exportovanom prehlade
      jasne vidno, ze bolo zaplatene, komu, kolko a kedy presne to majitel
@@ -3038,7 +3212,7 @@ function viewSettings(){
       <button data-act="theme" data-v="light" aria-pressed="${S.theme==='light'}">${t('themeToLight')}</button>
     </div>
   </div>`;
-  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+mode+opravy+geo+qr+station+theme+accountPanel();
+  return `<div class="sec-head"><h2>${t('tabSettings')}</h2></div>`+plan+mode+opravy+geo+zakazkyPanel()+qr+station+theme+accountPanel();
 }
 /* ---------- platobne udaje pre vlastnika ---------- */
 /* Zamestnanec toto NIKDY nevidi — predplatne neplati on a emp_me mu ani
@@ -3744,6 +3918,7 @@ function viewMine(){
     </div>
     <button class="linkish" style="margin-bottom:16px" data-act="my-qr">▦ ${t('myQrBtn')}</button>
     ${(S.punchMode==='self' && S.geoOn) ? geoStatusBlock() : ''}
+    ${zkMineBlock()}
     ${todayBlock}
     ${bh>0?`<p class="plainline quiet">${t('breakTotal')}: ${durLong(bh)}</p>`:''}
     ${upcoming.length?`<div class="sec-head"><h2>${t('upcomingShifts')}</h2></div>
@@ -3923,6 +4098,8 @@ function openFixModal(id){
           ${(S.employees.some(x=>x.id===sh.employee_id)?S.employees:S.employees.concat([empById(sh.employee_id)].filter(Boolean)))
             .map(x=>`<option value="${x.id}" ${x.id===sh.employee_id?'selected':''}>${esc(x.name)}${x.removed_at?' ('+t('archivedTag')+')':''}</option>`).join('')}
         </select></div>
+      ${(zkActive().length||sh.zakazka_id)?`<div><label for="f-zk">${t('zkCol')}</label>
+        <select id="f-zk" style="padding:14px">${zkOptions(sh.zakazka_id||'', sh.zakazka_id)}</select></div>`:''}
       <div>
         <label>${t('plannedTime')}</label>
         <div class="two">
@@ -4365,9 +4542,10 @@ document.addEventListener('click',async ev=>{
       }
       el.disabled=true;
       try{
-        const sh=await DB.empStart(S.myCode, pos, S.qrScanned);
+        const zk=(S.zkPick&&zakazkaById(S.zkPick))?S.zkPick:null;
+        const sh=await DB.empStart(S.myCode, pos, S.qrScanned, zk);
         S.geoFresh=false;
-        if(sh){ S.shifts.push(sh); S.justStamped=sh.id; }
+        if(sh){ if(zk) sh.zakazka_id=zk; S.shifts.push(sh); S.justStamped=sh.id; }
         render(); S.justStamped=null;
       }catch(e){ el.disabled=false; toast(punchErr(e)); }
       break;
@@ -4453,6 +4631,18 @@ document.addEventListener('click',async ev=>{
       const map={'my-in':'in','my-out':'out','my-break-start':'break_start','my-break-end':'break_end'};
       const id=el.dataset.id;
       if(el.disabled || S.punchBusy) break;
+      /* zakazky: pri odchode sa clovek potvrdi/vyberie zakazku; pri prichode ide predvolba */
+      let zk=null;
+      if(a==='my-out' && zkActive().length){
+        if(!el.dataset.zkok){ openModal(zkOutModalBody(id)); break; }
+        const zSel=document.getElementById('zk-out-sel');
+        zk=(zSel&&zSel.value)||null;
+        closeModal();
+        const cur=S.shifts.find(x=>x.id===id);
+        if(!zk && cur && cur.zakazka_id){
+          try{ await DB.empNastavZakazku(S.myCode, null); cur.zakazka_id=null; }catch(e){ toast(punchErr(e)); break; }
+        }
+      }else if(a==='my-in' && S.zkPick && zakazkaById(S.zkPick)){ zk=S.zkPick; }
       S.punchBusy=true;
       try{
       /* Ked plati okruh a clovek nema QR z plagatu, potrebujeme polohu.
@@ -4471,8 +4661,9 @@ document.addEventListener('click',async ev=>{
         }
       }
       try{
-        const upd=await DB.empPunch(S.myCode, id, map[a], pos, S.qrScanned);
+        const upd=await DB.empPunch(S.myCode, id, map[a], pos, S.qrScanned, zk);
         S.geoFresh=false;
+        if(zk){ const zs=S.shifts.find(x=>x.id===id); if(zs) zs.zakazka_id=zk; }
         /* Normalne pole s jednym riadkom (tato zmena); ked niekto zabudol
            vypnut prestavku dlhsie ako 90 min, pribudne aj druhy — nova,
            uz bezaica zmena — tu treba pridat, nie len zluzit. */
@@ -4480,7 +4671,7 @@ document.addEventListener('click',async ev=>{
           if(!row||!row.id) return;
           const i=S.shifts.findIndex(x=>x.id===row.id);
           if(i>=0) S.shifts[i]={...S.shifts[i], ...row};
-          else S.shifts.push(row);
+          else { const o=S.shifts.find(x=>x.id===id); if(o&&o.zakazka_id&&!row.zakazka_id) row.zakazka_id=o.zakazka_id; S.shifts.push(row); }
         });
         S.justStamped=id; render(); S.justStamped=null;
       }catch(e){ toast(punchErr(e)); }
@@ -4543,11 +4734,13 @@ document.addEventListener('click',async ev=>{
         if(r){ r.classList.add('bad'); r.scrollIntoView({block:'center'}); }
         toast(t('badBreak')); return;
       }
+      const zkEl=document.getElementById('f-zk');
+      const zkPatch = zkEl ? {zakazka_id: zkEl.value||null} : {};
       try{
         await DB.updateShift(id,{employee_id:newEmp,plan_start:ps,plan_end:pe,
-                                arrival:a,departure:dp,breaks:bl});
+                                arrival:a,departure:dp,breaks:bl,...zkPatch});
         sh.employee_id=newEmp; sh.plan_start=ps; sh.plan_end=pe;
-        sh.arrival=a; sh.departure=dp; sh.breaks=bl;
+        sh.arrival=a; sh.departure=dp; sh.breaks=bl; Object.assign(sh, zkPatch);
         closeModal(); toast(t('saved')); render();
       }catch(err){ dbErr(err); }
       break;
@@ -4679,6 +4872,53 @@ document.addEventListener('click',async ev=>{
         toast(t('geoSaved'));
       }catch(err){ dbErr(err); }
       render();
+      break;
+    }
+    /* --- zakazky (majitel) --- */
+    case 'zk-new': openModal(zkModalBody(null)); break;
+    case 'zk-edit': openModal(zkModalBody(el.dataset.id)); break;
+    case 'zk-here': {
+      el.disabled=true; toast(t('geoLocating'));
+      const pos=await getPos();
+      el.disabled=false;
+      if(!pos){ toast(t('geoNoFix')); break; }
+      const la=document.getElementById('zk-lat'), lo=document.getElementById('zk-lon'), pt=document.getElementById('zk-pt');
+      if(la) la.value=pos.lat; if(lo) lo.value=pos.lon;
+      if(pt) pt.textContent=pos.lat.toFixed(5)+', '+pos.lon.toFixed(5);
+      break;
+    }
+    case 'zk-clear-pt': {
+      const la=document.getElementById('zk-lat'), lo=document.getElementById('zk-lon'), pt=document.getElementById('zk-pt');
+      if(la) la.value=''; if(lo) lo.value=''; if(pt) pt.textContent=t('geoNotSet');
+      break;
+    }
+    case 'zk-save': {
+      const id=el.dataset.id||null;
+      const nazov=((document.getElementById('zk-name')||{}).value||'').trim();
+      const adresa=((document.getElementById('zk-addr')||{}).value||'').trim()||null;
+      const latV=(document.getElementById('zk-lat')||{}).value, lonV=(document.getElementById('zk-lon')||{}).value;
+      const geo_lat=latV===''||latV==null?null:Number(latV), geo_lon=lonV===''||lonV==null?null:Number(lonV);
+      const geo_radius=Math.min(5000, Math.max(20, parseInt((document.getElementById('zk-radius')||{}).value,10)||100));
+      if(!nazov){ toast(t('nameRequired')); break; }
+      if((S.zakazky||[]).some(z=>z.id!==id && z.aktivna!==false && z.nazov.toLowerCase()===nazov.toLowerCase())){ toast(t('errDuplicate')); break; }
+      const row={nazov, adresa, geo_lat, geo_lon, geo_radius};
+      el.disabled=true;
+      try{
+        if(id){ await DB.updateZakazka(id,row); const z=zakazkaById(id); if(z) Object.assign(z,row); }
+        else { const z=await DB.addZakazka(row); if(z) (S.zakazky=S.zakazky||[]).push(z); }
+        S.zakazky.sort((a,b)=>a.nazov.localeCompare(b.nazov,'sk'));
+        closeModal(); toast(t('saved')); render();
+      }catch(e){ el.disabled=false; dbErr(e); }
+      break;
+    }
+    case 'zk-arch': case 'zk-restore': {
+      const id=el.dataset.id, on=(a==='zk-restore');
+      if(!on && !confirm(t('zkConfirmArchive'))) break;
+      try{
+        await DB.updateZakazka(id,{aktivna:on});
+        const z=zakazkaById(id); if(z) z.aktivna=on;
+        toast(t('saved')); render();
+      }catch(e){ dbErr(e); }
       break;
     }
     case 'geo-map-open': openGeoMapModal(); break;
@@ -5094,6 +5334,16 @@ document.addEventListener('change',async ev=>{
   const el=ev.target;
   if(el.dataset&&el.dataset.act==='langsel'){ setLang(el.value); render(); return; }
   if(el.dataset&&el.dataset.act==='cal-filter'){ S.calFilter=el.value||null; render(); return; }
+  if(el.dataset&&el.dataset.act==='zk-mine'){
+    const v=el.value||'';
+    const open=zkMyOpenShift();
+    if(!open){ S.zkPick=v; try{ localStorage.setItem('turno_zk_pick', v); }catch(e){} toast(t('saved')); return; }
+    try{
+      await DB.empNastavZakazku(S.myCode, v||null);
+      open.zakazka_id=v||null; toast(t('saved'));
+    }catch(err){ toast(punchErr(err)); render(); }
+    return;
+  }
   if(el.dataset&&el.dataset.act==='pay-tier'){
     S.payTier = parseInt(el.value,10)||3;
     if(S.subModal) openModal(subModalBody());
@@ -5162,6 +5412,7 @@ async function enterEmployee(code){
   S.geoPolygon=Array.isArray(me.geo_polygon)?me.geo_polygon:null;
   S.empOpravy=me.emp_opravy||'vratit';
   S.empOpravaMin=me.emp_oprava_min||10;
+  try{ await loadEmpZakazky(code); }catch(e){ S.zakazky=[]; }
   S.role='employee'; S.loginErr='';
   try{ localStorage.setItem(EMP_CODE_KEY, code); }catch(e){}
   render(); ensureGeoPermission();
