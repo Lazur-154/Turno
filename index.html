@@ -1408,6 +1408,38 @@ const DB = {
     const data = await sbop(()=>sb.rpc('emp_uprav_cas',{p_code:code, p_shift:shiftId, p_arrival:arrival, p_departure:departure}));
     return (data&&data[0])||null;
   },
+  /* --- nepritomnosti (dovolenka / lekar / PN) --- */
+  async loadNepritomnosti(){
+    if(!LIVE) return (MEM.nepritomnosti||[]).slice();
+    const from = iso(addDays(new Date(),-430));
+    return await sbop(()=>sb.from('nepritomnosti').select('id,employee_id,typ,od,do_dna,poznamka,stav,created_at,vybavene_at').gte('do_dna',from).order('od',{ascending:false})) || [];
+  },
+  async npSetStav(id, stav){
+    if(!LIVE){ const r=(MEM.nepritomnosti||[]).find(x=>x.id===id); if(r){ r.stav=stav; r.vybavene_at=new Date().toISOString(); } return; }
+    const data = await sbop(()=>sb.from('nepritomnosti').update({stav}).eq('id',id).select('id'));
+    if(!data || !data.length) throw new Error('np_nic');
+  },
+  async empNpZiadost(code, typ, od, doDna, poznamka){
+    if(!LIVE){
+      const me=MEM.employees.find(e=>String(e.access_code)===code); if(!me) throw new Error('zly_kod');
+      const r={id:'np'+Date.now(), employee_id:me.id, typ, od, do_dna:doDna, poznamka:poznamka||null, stav:'caka', created_at:new Date().toISOString(), vybavene_at:null};
+      (MEM.nepritomnosti=MEM.nepritomnosti||[]).push(r); return r;
+    }
+    const data = await sbop(()=>sb.rpc('emp_nepritomnost_ziadost',{p_code:code, p_typ:typ, p_od:od, p_do:doDna, p_poznamka:poznamka}));
+    if(data && data.error) throw new Error(data.error);
+    return data;
+  },
+  async empNepritomnosti(code){
+    if(!LIVE){
+      const me=MEM.employees.find(e=>String(e.access_code)===code); if(!me) return null;
+      const list=(MEM.nepritomnosti||[]).filter(n=>n.employee_id===me.id);
+      const y=new Date().getFullYear();
+      return {rok:y, narok:+me.dovolenka_narok||0, cerpane:npCerpane(list, y), list};
+    }
+    const data = await sbop(()=>sb.rpc('emp_nepritomnosti',{p_code:code}));
+    if(data && data.error) throw new Error(data.error);
+    return data||null;
+  },
   async loadPlany(){
     if(!LIVE) return [];
     return await sbop(()=>sb.from('plany').select('kluc,do_ludi,obdobie,cena,mena,whop_plan_id').order('poradie')) || [];
@@ -1828,16 +1860,18 @@ async function loadOwnerData(){
     st = await DB.loadSettings(true);
   }
   applySettings(st);
-  const [emps, shifts, notes, pays, roly, opravy] = await Promise.all([
+  const [emps, shifts, notes, pays, roly, opravy, nepr] = await Promise.all([
     DB.loadAllEmployees(),
     DB.loadShifts(),
     DB.loadNotes().catch(()=>[]),
     DB.loadPayments().catch(()=>[]),
     DB.loadRoly().catch(()=>[]),
-    DB.loadOpravy().catch(()=>[])
+    DB.loadOpravy().catch(()=>[]),
+    DB.loadNepritomnosti().catch(()=>[])
   ]);
   S.roly = roly || [];
   S.opravy = opravy || [];
+  S.nepritomnosti = nepr || [];
   S.employees = emps.filter(e=>!e.removed_at);
   S.archivedEmployees = emps.filter(e=>e.removed_at);
   S.shifts = shifts || [];
@@ -2274,7 +2308,7 @@ function navTabs(){
   const items=[['today',t('tabToday')],['plan',t('tabPlan2')],['cal',t('tabHist')],['notes',t('tabNotes')],['people',t('tabPeople')],['settings',t('tabSettings')]];
   if(S.isAdmin) items.push(['admin','Admin']);
   return `<nav class="tabs">${items.map(([k,l])=>
-    `<button data-act="view" data-v="${k}" aria-pressed="${S.view===k}">${l}</button>`).join('')}</nav>`;
+    `<button data-act="view" data-v="${k}" aria-pressed="${S.view===k}">${l}${k==='people'?npBadge():''}</button>`).join('')}</nav>`;
 }
 
 /* Ak niekto zabudol dat odchod, jeho zmena z minulych dni zostava
@@ -2314,7 +2348,7 @@ function viewToday(){
   });
 
   // jednoduchy rezim: jedna veta menami. podrobny: cisla.
-  const head = staleWarning() + (S.detail ? `<div class="ribbon">
+  const head = staleWarning() + npPendingPanel() + (S.detail ? `<div class="ribbon">
       <div><div class="k">${t('atWork')}</div><div class="v ${working.length?'on':''}">${working.length}</div></div>
       <div><div class="k">${t('hoursToday')}</div><div class="v" data-live="hours">${num(hrs,1)}</div></div>
       <div><div class="k">${t('costToday')}</div><div class="v money" data-live="cost">${money(cost)}</div></div>
@@ -2608,7 +2642,7 @@ function viewCal(){
           <td>${num(+r.e.hourly_rate||0,2)}</td><td>${money(r.c)}</td></tr>`).join('')}
           <tr class="sum" data-test="mt-sum" data-h="${sumH.toFixed(4)}" data-c="${sumC.toFixed(4)}"><td>${t('total')}</td><td>${num(sumH,1)}</td><td></td><td>${money(sumC)}</td></tr>
         </tbody></table>`:`<div style="color:var(--bone-dim);font-size:14px">${t('noRecord')}</div>`}
-    </div>${opravyPanel()}`;
+    </div>${npMonthPanel(y,m)}${opravyPanel()}`;
 }
 /* Co si zamestnanci sami opravili (vratenie odchodu, uprava casu) — kto, kedy, z coho na co. */
 function opravyPanel(){
@@ -2713,8 +2747,9 @@ function exportMonthCsv(){
 
   lines.push('');
   lines.push(csvLine(['SÚHRN ZA MESIAC '+(m+1)+'/'+y]));
-  lines.push(csvLine(['Meno','Odpracované (h)','Suma (€)']));
-  let sumH=0, sumC=0;
+  lines.push(csvLine(['Meno','Odpracované (h)','Suma (€)','Dovolenka (dni)','Lekár (dni)','PN (dni)']));
+  let sumH=0, sumC=0, sumD=0, sumL=0, sumP=0;
+  const npRows=[];
   S.employees.concat(S.archivedEmployees||[]).slice().sort((a,b)=>a.name.localeCompare(b.name,'sk')).forEach(e=>{
     let h=0;
     S.shifts.forEach(s=>{
@@ -2722,12 +2757,24 @@ function exportMonthCsv(){
       const dd=new Date(s.date+'T00:00:00');
       if(dd.getFullYear()===y && dd.getMonth()===m) h+=hoursOf(s);
     });
-    if(h<=0) return;
+    const ab=absenceDaysOf(e.id, y, m);
+    if(h<=0 && !ab.list.length) return;
     const c2=h*(+e.hourly_rate||0);
-    sumH+=h; sumC+=c2;
-    lines.push(csvLine([e.name, num(h,2), num(c2,2)]));
+    sumH+=h; sumC+=c2; sumD+=ab.dovolenka; sumL+=ab.lekar; sumP+=ab.pn;
+    lines.push(csvLine([e.name, num(h,2), num(c2,2), ab.dovolenka, ab.lekar, ab.pn]));
+    ab.list.forEach(x=>npRows.push([e.name, x.typ, x]));
   });
-  lines.push(csvLine(['Spolu', num(sumH,2), num(sumC,2)]));
+  lines.push(csvLine(['Spolu', num(sumH,2), num(sumC,2), sumD, sumL, sumP]));
+
+  /* Schvalene nepritomnosti v mesiaci (dovolenka v pracovnych dnoch po–pi, lekar/PN v kalendarnych). */
+  if(npRows.length){
+    const typ={dovolenka:'Dovolenka', lekar:'Lekár', pn:'PN'};
+    const dmy=s=>{ const d=new Date(s+'T00:00:00'); return pad(d.getDate())+'.'+pad(d.getMonth()+1)+'.'+d.getFullYear(); };
+    lines.push('');
+    lines.push(csvLine(['NEPRÍTOMNOSTI (schválené)']));
+    lines.push(csvLine(['Meno','Typ','Od','Do','Dni v mesiaci','Poznámka']));
+    npRows.forEach(([name, tp, x])=>lines.push(csvLine([name, typ[tp]||tp, dmy(x.od), dmy(x.do_dna), x.dni, x.poznamka])));
+  }
 
   /* Zaznamy o vyplateni — nech je aj vo vytlacenom/exportovanom prehlade
      jasne vidno, ze bolo zaplatene, komu, kolko a kedy presne to majitel
@@ -3029,7 +3076,7 @@ function viewPeople(){
     </div>
     <button class="linkish" data-act="regen-invite">${t('newInviteCode')}</button>
   </div>`;
-  return invite+rolyPanel()+`<div class="sec-head"><h2>${t('tabPeople')}</h2>
+  return npPendingPanel()+invite+rolyPanel()+`<div class="sec-head"><h2>${t('tabPeople')}</h2>
     <button class="btn" data-act="new-person">+ ${t('addPerson')}</button></div>
     ${S.employees.length?S.employees.map(e=>{
       const pt=empTotals(e);
@@ -3047,6 +3094,7 @@ function viewPeople(){
           </div>
           <div class="pcode" style="margin-top:6px">${t('remainingLbl')}: <b${pt.remaining>0?' style="color:var(--accent)"':''}>${money(pt.remaining)}</b>
             ${pt.paid>0?` \u00b7 <button class="linkish" data-act="pay-history" data-id="${e.id}">${t('paidLbl')}: <b>${money(pt.paid)}</b></button>`:''}</div>
+          ${npPersonLine(e)}
         </div>
         <div class="rate-edit">
           <input type="number" step="0.10" min="0" value="${(+e.hourly_rate||0).toFixed(2)}"
@@ -3868,6 +3916,7 @@ function viewMine(){
           <span class="mono">${esc(planLabel(s))}</span></div>
       </div>`;
     }).join('')}`:''}
+    ${npMinePanel()}
     <div class="sec-head"><h2>${t('myShifts')}</h2></div>
     ${all.length?'':`<p class="plainline quiet" data-test="mine-empty">${t('noShiftsMine')}</p>`}
     <div class="nav-week">
@@ -3912,6 +3961,189 @@ function mineDayDetail(key){
   return `<div class="panel" style="margin-top:14px">
     <div class="eyebrow" style="margin-bottom:10px">${head}</div>
     ${rows}</div>`;
+}
+
+/* ============================================================
+   NEPRITOMNOSTI (dovolenka / lekar / PN)
+   Pravidlo pocitania (rovnake ako v SQL emp_nepritomnosti):
+   - dovolenka sa pocita v PRACOVNYCH dnoch (po–pi; sviatky sa neodpocitavaju),
+   - lekar a PN v KALENDARNYCH dnoch,
+   - zostatok dovolenky za kalendarny rok = employees.dovolenka_narok
+     − schvalene pracovne dni dovolenky v danom roku (ziadost cez prelom
+     roka sa rozdeli podla rokov).
+   ============================================================ */
+function npDate(s){ return new Date(String(s).slice(0,10)+'T00:00:00'); }
+function npFmt(s){ const d=npDate(s); return d.getDate()+'. '+(d.getMonth()+1)+'. '+d.getFullYear(); }
+function npN(x){ x=+x||0; return Number.isInteger(x) ? String(x) : num(x,1); }
+/* pocet dni od–do vratane; workOnly = len po–pi */
+function npDays(od, doDna, workOnly){
+  let n=0; const end=npDate(doDna);
+  for(let d=npDate(od); d<=end; d=addDays(d,1)){ const w=d.getDay(); if(!workOnly || (w!==0 && w!==6)) n++; }
+  return n;
+}
+/* prienik ziadosti s intervalom [fromISO, toISO]; null ak sa neprekryvaju */
+function npClip(n, fromISO, toISO){
+  const od = n.od>fromISO ? n.od : fromISO, dd = n.do_dna<toISO ? n.do_dna : toISO;
+  return od<=dd ? [od, dd] : null;
+}
+function npCerpane(list, year){
+  const a=year+'-01-01', b=year+'-12-31';
+  return (list||[]).filter(n=>n.typ==='dovolenka' && n.stav==='schvalena')
+    .reduce((s,n)=>{ const c=npClip(n,a,b); return s+(c?npDays(c[0],c[1],true):0); },0);
+}
+/* zostatok dovolenky zamestnanca (pre majitela, z S.nepritomnosti) */
+function npBalance(employeeId, year){
+  const e=empById(employeeId); const narok=+(e&&e.dovolenka_narok)||0;
+  const cerpane=npCerpane((S.nepritomnosti||[]).filter(n=>n.employee_id===employeeId), year);
+  return {narok, cerpane, zostatok:narok-cerpane};
+}
+/* Schvalene nepritomnosti zamestnanca prekryvajuce mesiac (orezane na mesiac).
+   month je 0–11 (ako Date.getMonth() a S.calCursor). Dovolenka v pracovnych
+   dnoch, lekar a PN v kalendarnych dnoch. Pouziva aj tlacovy vykaz. */
+function absenceDaysOf(employeeId, year, month){
+  const a=`${year}-${pad(month+1)}-01`, b=iso(new Date(year,month+1,0));
+  const out={dovolenka:0, lekar:0, pn:0, list:[]};
+  (S.nepritomnosti||[]).forEach(n=>{
+    if(n.employee_id!==employeeId || n.stav!=='schvalena' || out[n.typ]===undefined) return;
+    const c=npClip(n,a,b); if(!c) return;
+    const dni=npDays(c[0], c[1], n.typ==='dovolenka');
+    out[n.typ]+=dni;
+    out.list.push({id:n.id, typ:n.typ, od:c[0], do_dna:c[1], dni, poznamka:n.poznamka||'', cele_od:n.od, cele_do:n.do_dna});
+  });
+  out.list.sort((x,y)=>x.od.localeCompare(y.od));
+  return out;
+}
+function npTypLabel(typ){ return typ==='lekar' ? t('npTypLekar') : typ==='pn' ? t('npTypPn') : t('npTypDovolenka'); }
+function npStavTag(st){
+  if(st==='schvalena') return `<span class="tagl on">${t('npStavSchvalena')}</span>`;
+  if(st==='zamietnuta') return `<span class="tagl plan">${t('npStavZamietnuta')}</span>`;
+  return `<span class="tagl done">${t('npStavCaka')}</span>`;
+}
+function npRangeLbl(n){
+  const r = n.od===n.do_dna ? npFmt(n.od) : npFmt(n.od)+' – '+npFmt(n.do_dna);
+  const d = n.typ==='dovolenka' ? npDays(n.od,n.do_dna,true)+' '+t('npPracDni') : npDays(n.od,n.do_dna,false)+' '+t('npDni');
+  return r+' · '+d;
+}
+function npPending(){
+  return (S.nepritomnosti||[]).filter(n=>n.stav==='caka' && empById(n.employee_id))
+    .sort((a,b)=>a.od.localeCompare(b.od));
+}
+function npBadge(){
+  const n=npPending().length;
+  return n ? ` <b style="color:var(--accent)" data-test="np-badge">${n}</b>` : '';
+}
+/* jeden riadok ziadosti; withName = ukaz meno (zoznam cez vsetkych) */
+function npRow(n, withName){
+  const e=empById(n.employee_id);
+  const right = n.stav==='caka'
+    ? `<div class="pay-hist-right">
+        <button class="btn" data-act="np-ok" data-id="${n.id}">${t('npSchvalit')}</button>
+        <button class="btn ghost" data-act="np-no" data-id="${n.id}">${t('npZamietnut')}</button></div>`
+    : `<div class="pay-hist-right">${npStavTag(n.stav)}</div>`;
+  return `<div class="pay-hist-row" style="flex-wrap:wrap" data-test="np-row" data-stav="${n.stav}"><div style="min-width:0">
+      <div class="pay-hist-days">${withName?esc(e?e.name:'?')+' · ':''}${esc(npTypLabel(n.typ))}</div>
+      <div class="pay-hist-when">${esc(npRangeLbl(n))}</div>
+      ${n.poznamka?`<div class="shift-note">📝 ${esc(n.poznamka)}</div>`:''}
+    </div>${right}</div>`;
+}
+/* Majitel: cakajuce ziadosti (Dnes aj Ludia) — schvalenie jednym klikom */
+function npPendingPanel(){
+  const list=npPending();
+  if(!list.length) return '';
+  return `<div class="panel" style="margin-bottom:18px" data-test="np-pending">
+    <div class="eyebrow" style="margin-bottom:6px">${t('npCakajuce')} (${list.length})</div>
+    ${list.map(n=>npRow(n,true)).join('')}
+  </div>`;
+}
+/* Majitel: riadok v karte cloveka — narok, zostatok, odkaz na vsetky ziadosti */
+function npPersonLine(e){
+  const y=new Date().getFullYear(), b=npBalance(e.id, y);
+  const cnt=(S.nepritomnosti||[]).filter(n=>n.employee_id===e.id).length;
+  return `<div class="pcode" style="margin-top:6px" data-test="np-person">${t('npZostatok')} ${y}: <b>${npN(b.zostatok)}</b> / ${npN(b.narok)} ${t('npDni')}</div>
+    <div class="rola-item" style="border-bottom:0;padding:2px 0">
+      <span class="rate-edit"><input type="number" step="0.5" min="0" max="366" value="${npN(b.narok).replace(',','.')}" data-act="np-narok" data-id="${e.id}" aria-label="${t('npNarok')}"><span>${t('npNarok')}</span></span>
+      <button class="linkish" data-act="np-emp" data-id="${e.id}">${t('npTitle')}${cnt?` (${cnt})`:''}</button>
+    </div>`;
+}
+function npEmpModalBody(id){
+  const e=empById(id); if(!e) return '';
+  const y=new Date().getFullYear(), b=npBalance(id, y);
+  const list=(S.nepritomnosti||[]).filter(n=>n.employee_id===id).sort((a,c)=>c.od.localeCompare(a.od));
+  return `<div class="scrim" data-act="scrim"><div class="sheet" data-np-modal="${id}">
+    <div class="sheet-head"><h3>${t('npTitle')} · ${esc(e.name)}</h3>
+      <button class="sheet-x" data-act="close" aria-label="${t('close')}">✕</button></div>
+    <p class="help">${t('npZostatok')} ${y}: <b>${npN(b.zostatok)}</b> / ${npN(b.narok)} ${t('npDni')} (${t('npCerpane')} ${npN(b.cerpane)})</p>
+    ${list.length ? list.map(n=>npRow(n,false)).join('') : `<p class="help">${t('npZiadne')}</p>`}
+    <p class="help" style="margin-top:12px">${t('npPravidlo')}</p>
+  </div></div>`;
+}
+/* Historia: schvalene nepritomnosti v zobrazenom mesiaci */
+function npMonthPanel(y, m){
+  const filt=S.calFilter;
+  const rows=S.employees.concat(S.archivedEmployees||[]).filter(e=>!filt||e.id===filt)
+    .map(e=>({e, a:absenceDaysOf(e.id, y, m)})).filter(r=>r.a.list.length);
+  if(!rows.length) return '';
+  return `<div class="panel" style="margin-top:18px" data-test="np-month">
+    <div class="eyebrow" style="margin-bottom:10px">${t('npMesiac')}</div>
+    <table><thead><tr><th>${t('person')}</th><th>${t('npTypDovolenka')}</th><th>${t('npTypLekar')}</th><th>${t('npTypPn')}</th></tr></thead>
+      <tbody>${rows.map(r=>`<tr data-test="np-month-row" data-emp="${r.e.id}"><td>${esc(r.e.name)}</td><td>${r.a.dovolenka}</td><td>${r.a.lekar}</td><td>${r.a.pn}</td></tr>
+        <tr class="brk-tr"><td colspan="4" class="shift-note">${r.a.list.map(x=>esc(npTypLabel(x.typ)+': '+(x.od===x.do_dna?npFmt(x.od):npFmt(x.od)+' – '+npFmt(x.do_dna))+' ('+x.dni+')')).join('<br>')}</td></tr>`).join('')}
+      </tbody></table>
+    <p class="help" style="margin:10px 0 0">${t('npPravidlo')}</p>
+  </div>`;
+}
+/* Zamestnanec: moje nepritomnosti + zostatok dovolenky */
+async function npLoadMine(){
+  if(S.role!=='employee' || !S.myCode) return;
+  try{ S.myNp = await DB.empNepritomnosti(S.myCode); }catch(e){ S.myNp = S.myNp||null; }
+  if(S.role==='employee') render();
+}
+function npMinePanel(){
+  const d=S.myNp;
+  const bal = d ? `<p class="help" style="margin:0 0 10px" data-test="np-my-balance">${t('npZostatok')} ${d.rok}: <b>${npN((+d.narok||0)-(+d.cerpane||0))}</b> / ${npN(d.narok)} ${t('npDni')} (${t('npCerpane')} ${npN(d.cerpane)})</p>` : '';
+  const list = d && Array.isArray(d.list) ? d.list.slice(0,20) : [];
+  return `<div class="panel" style="margin-bottom:18px" data-test="np-mine">
+    <div class="eyebrow" style="margin-bottom:8px">${t('npTitle')}</div>
+    ${bal}
+    <button class="btn ghost" data-act="np-new">+ ${t('npPoziadat')}</button>
+    ${list.map(n=>`<div class="pay-hist-row" style="flex-wrap:wrap" data-test="np-my-row"><div style="min-width:0">
+        <div class="pay-hist-days">${esc(npTypLabel(n.typ))}</div>
+        <div class="pay-hist-when">${esc(npRangeLbl(n))}</div>
+        ${n.poznamka?`<div class="shift-note">📝 ${esc(n.poznamka)}</div>`:''}
+      </div><div class="pay-hist-right">${npStavTag(n.stav)}</div></div>`).join('')}
+  </div>`;
+}
+function npNewModalBody(){
+  const td=todayISO();
+  return `<div class="scrim" data-act="scrim"><div class="sheet">
+    <div class="sheet-head"><h3>${t('npPoziadat')}</h3>
+      <button class="sheet-x" data-act="close" aria-label="${t('cancel')}">✕</button></div>
+    <div class="fg">
+      <div><label for="np-typ">${t('npTyp')}</label><select id="np-typ" style="padding:14px;width:100%">
+        <option value="dovolenka">${t('npTypDovolenka')}</option>
+        <option value="lekar">${t('npTypLekar')}</option>
+        <option value="pn">${t('npTypPn')}</option>
+      </select></div>
+      <div class="two">
+        <div><label for="np-od">${t('npOd')}</label><input id="np-od" type="date" value="${td}" style="padding:14px;width:100%"></div>
+        <div><label for="np-do">${t('npDo')}</label><input id="np-do" type="date" value="${td}" style="padding:14px;width:100%"></div>
+      </div>
+      <div><label for="np-pozn">${t('npPoznamka')}</label><textarea id="np-pozn" rows="3" maxlength="500" style="width:100%"></textarea></div>
+    </div>
+    <p class="help" style="margin-top:10px">${t('npPravidlo')}</p>
+    <div class="sheet-act">
+      <button class="btn ghost" data-act="close">${t('cancel')}</button>
+      <button class="btn" data-act="np-send">${t('npOdoslat')}</button>
+    </div>
+  </div></div>`;
+}
+function npErr(e){
+  const m=String((e&&e.message)||'');
+  if(m.indexOf('np_prekryv')>=0) return t('npErrPrekryv');
+  if(m.indexOf('np_prilis_dlho')>=0) return t('npErrDlho');
+  if(m.indexOf('np_vela_ziadosti')>=0) return t('npErrVela');
+  if(m.indexOf('np_zle_datumy')>=0 || m.indexOf('np_zly_typ')>=0) return t('npErrDatumy');
+  return punchErr(e);
 }
 
 /* ============================================================
@@ -5314,6 +5546,39 @@ document.addEventListener('click',async ev=>{
       }catch(err){ dbErr(err); }
       break;
     }
+    case 'np-new': openModal(npNewModalBody()); break;
+    case 'np-send': {
+      const typ=(document.getElementById('np-typ')||{}).value||'dovolenka';
+      const od=(document.getElementById('np-od')||{}).value||'';
+      const dd=(document.getElementById('np-do')||{}).value||'';
+      const pozn=((document.getElementById('np-pozn')||{}).value||'').trim().slice(0,500);
+      if(!od || !dd || od>dd){ toast(t('npErrDatumy')); break; }
+      if(npDays(od,dd,false)>367){ toast(t('npErrDlho')); break; }
+      if(el.disabled) break;
+      el.disabled=true;
+      try{
+        await DB.empNpZiadost(S.myCode, typ, od, dd, pozn);
+        closeModal(); toast(t('npOdoslane'));
+        await npLoadMine();
+      }catch(e){ el.disabled=false; toastLong(npErr(e)); }
+      break;
+    }
+    case 'np-emp': openModal(npEmpModalBody(el.dataset.id)); break;
+    case 'np-ok': case 'np-no': {
+      const id=el.dataset.id, stav = a==='np-ok' ? 'schvalena' : 'zamietnuta';
+      if(el.disabled) break;
+      el.disabled=true;
+      try{
+        await DB.npSetStav(id, stav);
+        const r=(S.nepritomnosti||[]).find(x=>x.id===id);
+        if(r){ r.stav=stav; r.vybavene_at=new Date().toISOString(); }
+        toast(stav==='schvalena' ? t('npSchvalene') : t('npZamietnute'));
+        const mod=modalHost.querySelector('[data-np-modal]');
+        if(mod) openModal(npEmpModalBody(mod.dataset.npModal));
+        render();
+      }catch(e){ el.disabled=false; dbErr(e); }
+      break;
+    }
     case 'close': closeModal(); break;
     case 'scrim': closeModal(); break;   // tap na tmavu plochu zatvori
   }
@@ -5372,6 +5637,15 @@ document.addEventListener('change',async ev=>{
     }catch(err){ dbErr(err); }
     return;
   }
+  if(el.dataset&&el.dataset.act==='np-narok'){
+    const v=Math.min(366, Math.max(0, parseFloat(String(el.value).replace(',','.'))||0));
+    try{
+      await DB.updateEmployee(el.dataset.id,{dovolenka_narok:v});
+      const e=empById(el.dataset.id); if(e) e.dovolenka_narok=v;
+      toast(t('saved')); render();
+    }catch(err){ dbErr(err); }
+    return;
+  }
   if(el.dataset&&el.dataset.act==='emp-opravy-min'){ return; }
 });
 
@@ -5395,7 +5669,7 @@ async function enterEmployee(code){
   S.autoBreakOn=!!me.auto_break_on; S.autoBreakAfterH=+me.auto_break_after_h||6; S.autoBreakMin=+me.auto_break_min||30;
   S.role='employee'; S.loginErr='';
   try{ localStorage.setItem(EMP_CODE_KEY, code); }catch(e){}
-  render(); ensureGeoPermission();
+  render(); ensureGeoPermission(); npLoadMine();
   return true;
 }
 
