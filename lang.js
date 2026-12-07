@@ -1159,3 +1159,25 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     abInvalid:'Stunden 0,5–24 und Minuten 1–240 eingeben.', abDeducted:'Auto-Pause'
   });
 })(window.LANGS);
+/* ---- TLAC MESACNEHO VYKAZU (pr*) ---- */
+(function(L){
+  const add=(c,o)=>Object.assign(L[c],o);
+  add('sk',{
+    prPrintOne:'Tlačiť výkaz', prPrintAll:'Tlačiť všetkých', prTitle:'Výkaz dochádzky',
+    prDate:'Dátum', prArr:'Príchod', prDep:'Odchod', prBreak:'Prestávka (h)', prWorked:'Odpracované (h)', prJob:'Zákazka', prNote:'Poznámka',
+    prSumHours:'Hodiny spolu', prVacation:'Dovolenka (dni)', prDoctor:'Lekár (dni)', prSick:'PN (dni)',
+    prRate:'Sadzba', prSumPay:'Suma spolu', prFoot:'Vytlačené z Turno'
+  });
+  add('en',{
+    prPrintOne:'Print report', prPrintAll:'Print all', prTitle:'Attendance report',
+    prDate:'Date', prArr:'Arrival', prDep:'Departure', prBreak:'Break (h)', prWorked:'Worked (h)', prJob:'Job', prNote:'Note',
+    prSumHours:'Total hours', prVacation:'Vacation (days)', prDoctor:'Doctor (days)', prSick:'Sick leave (days)',
+    prRate:'Rate', prSumPay:'Total pay', prFoot:'Printed from Turno'
+  });
+  add('de',{
+    prPrintOne:'Bericht drucken', prPrintAll:'Alle drucken', prTitle:'Anwesenheitsbericht',
+    prDate:'Datum', prArr:'Kommen', prDep:'Gehen', prBreak:'Pause (h)', prWorked:'Gearbeitet (h)', prJob:'Auftrag', prNote:'Notiz',
+    prSumHours:'Stunden gesamt', prVacation:'Urlaub (Tage)', prDoctor:'Arzt (Tage)', prSick:'Krankenstand (Tage)',
+    prRate:'Stundensatz', prSumPay:'Summe gesamt', prFoot:'Gedruckt aus Turno'
+  });
+})(window.LANGS);
