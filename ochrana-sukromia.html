@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="sk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Ochrana osobných údajov — Turno</title>
+<meta name="description" content="Ako Turno spracúva osobné údaje (GDPR): aké údaje zbierame, na čo, kde sú uložené a aké máš práva.">
+<link rel="canonical" href="https://turno.sk/ochrana-sukromia">
+<meta name="theme-color" content="#0E2530">
+<link rel="icon" href="/icon-192.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#0E2530;--ink-2:#16333F;--line:#2A5163;--bone:#ECEAE1;--bone-dim:#9FB0B8;--accent:#E0A82E;
+  --disp:"Barlow Condensed",ui-sans-serif,sans-serif;--body:"Barlow",ui-sans-serif,system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--ink);color:var(--bone);font-family:var(--body);font-size:17px;line-height:1.6}
+.wrap{max-width:720px;margin:0 auto;padding:28px 18px 48px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:28px}
+.logo{font-family:var(--disp);font-weight:700;font-size:34px;letter-spacing:.18em;text-transform:uppercase;color:var(--bone);text-decoration:none}
+.logo b{color:var(--accent);font-weight:700}
+a{color:var(--accent)}
+.back{font-size:15px}
+h1{font-family:var(--disp);font-weight:700;font-size:34px;line-height:1.1;text-transform:uppercase;letter-spacing:.02em;margin:0 0 6px}
+.upd{color:var(--bone-dim);font-size:14px;margin:0 0 24px}
+section{background:var(--ink-2);border:1px solid var(--line);border-radius:4px;padding:16px 18px;margin:0 0 14px}
+h2{font-family:var(--disp);font-weight:600;font-size:15px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);margin:0 0 8px}
+p{margin:0 0 10px}section p:last-child,section ul:last-child{margin-bottom:0}
+ul{margin:0 0 10px;padding-left:20px}li{margin:3px 0}
+footer{margin-top:28px;padding-top:16px;border-top:1px solid var(--line);color:var(--bone-dim);font-size:14px;display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="top"><a class="logo" href="/">turn<b>o</b></a><a class="back" href="/">← Späť do Turna</a></div>
+<h1>Ochrana osobných údajov</h1>
+<p class="upd">Platí od 8. 12. 2026</p>
+
+<section>
+<h2>Kto spracúva údaje</h2>
+<p>Prevádzkovateľom aplikácie Turno (turno.sk) je <b>Filip Lazúr</b>. Kontakt pre všetky otázky o osobných údajoch: <a href="mailto:filiplazur89@gmail.com">filiplazur89@gmail.com</a>.</p>
+<p>Údaje o zamestnancoch (dochádzku, plán zmien, mzdy) zadáva do Turna zamestnávateľ. Pri týchto údajoch je zamestnávateľ prevádzkovateľom a Turno ich spracúva v jeho mene ako sprostredkovateľ. Zamestnanec môže svoje práva uplatniť u zamestnávateľa alebo priamo u nás.</p>
+</section>
+
+<section>
+<h2>Aké údaje zbierame</h2>
+<ul>
+<li><b>Meno</b> zamestnanca a názov firmy,</li>
+<li><b>e-mail</b> majiteľa účtu (slúži na prihlásenie),</li>
+<li><b>časy príchodov a odchodov</b>, prestávky, neprítomnosti a poznámky k zmenám,</li>
+<li><b>GPS poloha</b> v okamihu pípnutia, len ak zamestnávateľ zapol kontrolu polohy. Polohu nesledujeme priebežne, zaznamená sa iba pri príchode alebo odchode,</li>
+<li><b>údaje z kamery pri pípnutí tvárou</b>, len ak ho zamestnávateľ zapol a zamestnanec dal súhlas. Samotná fotka sa neukladá ani neodosiela. Z kamery sa priamo v zariadení vypočíta číselný „odtlačok“ tváre, ktorý sa uloží, aby sa dal človek pri ďalšom pípnutí rozpoznať. Odtlačok môže zamestnávateľ kedykoľvek zmazať,</li>
+<li>hodinová mzda a záznamy o výplatách, ak ich zamestnávateľ zadá,</li>
+<li>údaje o predplatnom (plán, dátum platnosti). Platby kartou spracúva platobná služba Whop, Turno číslo karty nevidí ani neukladá.</li>
+</ul>
+</section>
+
+<section>
+<h2>Na čo ich používame</h2>
+<p>Výhradne na evidenciu dochádzky a výpočet odpracovaných hodín a mzdy pre zamestnávateľa, na plánovanie zmien a na prevádzku účtu (prihlásenie, obnova hesla, predplatné). Údaje nepoužívame na reklamu ani profilovanie.</p>
+<p>Právnym základom je plnenie zmluvy s majiteľom účtu a oprávnený záujem a zákonná povinnosť zamestnávateľa viesť evidenciu pracovného času. Pri pípnutí tvárou je základom súhlas zamestnanca, ktorý môže kedykoľvek odvolať.</p>
+</section>
+
+<section>
+<h2>Kde sú údaje uložené</h2>
+<p>Databáza beží v službe <b>Supabase</b> na serveroch v <b>Európskej únii</b> (Štokholm, Švédsko). Prenos je šifrovaný (HTTPS). Každá firma vidí iba svoje vlastné údaje.</p>
+<p>Samotná webová stránka sa načítava z GitHub Pages. Táto služba pri načítaní stránky technicky spracuje IP adresu návštevníka.</p>
+</section>
+
+<section>
+<h2>Prihlásenie cez Google</h2>
+<p>Keď sa prihlásiš cez Google, získame od Googlu <b>len tvoje meno a e-mailovú adresu</b>. K tvojmu Google účtu, kontaktom, súborom ani heslu prístup nemáme.</p>
+</section>
+
+<section>
+<h2>Ako dlho údaje uchovávame</h2>
+<ul>
+<li>Údaje uchovávame, kým je účet aktívny.</li>
+<li>Keď majiteľ zmaže účet (Nastavenia → Účet → Zmazať účet), zmažú sa všetky údaje firmy aj jej zamestnancov. Zo záloh zmiznú najneskôr do 30 dní.</li>
+<li>Záznamy o zaplatenom predplatnom (dátum, suma, plán) uchovávame aj po zmazaní účtu tak dlho, ako to vyžadujú účtovné a daňové predpisy, spravidla 10 rokov.</li>
+<li>Keď zamestnávateľ odstráni zamestnanca, jeho staré záznamy dochádzky zostanú zamestnávateľovi, kým ich potrebuje na evidenciu a mzdy, alebo kým nezmaže účet.</li>
+<li>Odtlačok tváre sa zmaže hneď, keď ho zamestnávateľ odstráni alebo keď zamestnanec odvolá súhlas.</li>
+</ul>
+</section>
+
+<section>
+<h2>Tvoje práva</h2>
+<p>Máš právo:</p>
+<ul>
+<li><b>na prístup</b>: zistiť, aké údaje o tebe máme, a dostať ich kópiu,</li>
+<li><b>na opravu</b> nesprávnych údajov,</li>
+<li><b>na výmaz</b> údajov,</li>
+<li><b>namietať</b> proti spracúvaniu a <b>obmedziť</b> ho,</li>
+<li>na <b>prenosnosť</b> údajov a na <b>odvolanie súhlasu</b>.</li>
+</ul>
+<p>Napíš na <a href="mailto:filiplazur89@gmail.com">filiplazur89@gmail.com</a>, odpovieme do 30 dní. Ak si myslíš, že s údajmi zaobchádzame nesprávne, môžeš podať sťažnosť na Úrad na ochranu osobných údajov SR (<a href="https://dataprotection.gov.sk" rel="noopener">dataprotection.gov.sk</a>).</p>
+</section>
+
+<section>
+<h2>Žiadny predaj údajov</h2>
+<p>Osobné údaje <b>nepredávame ani neprenajímame</b> tretím stranám. Odovzdávame ich iba službám, bez ktorých Turno nefunguje: Supabase (databáza), Whop (platby), Google (iba ak sa ním prihlásiš). Ďalej len vtedy, keď to vyžaduje zákon.</p>
+</section>
+
+<section>
+<h2>Cookies</h2>
+<p>Turno nepoužíva reklamné ani sledovacie cookies. V prehliadači si ukladá iba to, čo potrebuje na fungovanie: prihlásenie, zvolený jazyk a údaje na prácu offline.</p>
+</section>
+<footer>
+  <a href="/">Turno</a>
+  <a href="/ochrana-sukromia">Ochrana súkromia</a>
+  <a href="/podmienky">Podmienky používania</a>
+  <a href="mailto:filiplazur89@gmail.com">filiplazur89@gmail.com</a>
+</footer>
+</div>
+</body>
+</html>

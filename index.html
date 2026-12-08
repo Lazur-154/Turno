@@ -630,6 +630,11 @@ body.locked{overflow:hidden}
   font-size:13px;font-weight:600;color:var(--bone-dim)}
 .seg button[aria-pressed=true]{background:var(--brass);color:var(--ink-fixed)}
 .err{color:var(--rust);font-size:14px;min-height:20px}
+.legal-links{display:flex;justify-content:center;align-items:center;flex-wrap:wrap;gap:4px 10px;font-size:14px;color:var(--bone-dim)}
+.legal-links a{color:var(--bone-dim);text-decoration:underline;padding:10px 4px;display:inline-block}
+.legal-links a:hover{color:var(--accent)}
+.lp-footer{border-top:1px solid var(--line);padding-top:14px;text-align:center;font-size:13px;color:var(--bone-dim);display:flex;flex-direction:column;gap:4px}
+.lp-footer .dim a{color:var(--bone-dim)}
 .mode-note{font-size:13px;color:var(--bone-dim);border-top:1px solid var(--line);padding-top:14px}
 
 /* toast */
@@ -2429,6 +2434,11 @@ function viewLanding(){
     ${supportPanel()}
 
     <div style="text-align:center"><label>${t('language')}</label>${langSelect('lang-landing')}</div>
+
+    <footer class="lp-footer" data-test="lp-footer">
+      ${legalLinks()}
+      <div class="dim">© ${new Date().getFullYear()} Turno · <a href="mailto:filiplazur89@gmail.com">filiplazur89@gmail.com</a></div>
+    </footer>
   </div>`;
 }
 /* ---------- DOMOVSKA STRANKA: animovane demo („video“), vsetky funkcie, cennik s DPH, FAQ ---------- */
@@ -2529,6 +2539,14 @@ function lpFaq(){
     ${n.map(i=>`<details class="acc-det lp-faq"><summary>${t('lpQ'+i)}</summary><p class="lp-p" style="margin-top:8px">${t('lpQA'+i)}</p></details>`).join('')}
   </section>`;
 }
+/* Odkazy na pravne stranky (staticke subory ochrana-sukromia.html, podmienky.html). */
+function legalLinks(){
+  return `<nav class="legal-links" data-test="legal-links">
+    <a href="/ochrana-sukromia" data-test="link-privacy">${t('privacyLink')}</a>
+    <span aria-hidden="true">·</span>
+    <a href="/podmienky" data-test="link-terms">${t('termsLink')}</a>
+  </nav>`;
+}
 function viewLogin(){
   let body;
   if(S.loginTab==='join')        body=viewJoin();
@@ -2550,6 +2568,7 @@ function viewLogin(){
     </div>
     <div class="mode-note">${LIVE?t('liveNote'):t('demoNote')}</div>
     <div><label>${t('language')}</label>${langSelect('lang-login')}</div>
+    ${legalLinks()}
   </div>`;
 }
 function isStandaloneApp(){

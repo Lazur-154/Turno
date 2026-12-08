@@ -25,6 +25,8 @@ function start(port = +process.env.PORT || 4173) {
   const server = http.createServer((req, res) => {
     let p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (p.endsWith('/')) p += 'index.html';
+    // ako GitHub Pages: /podmienky -> podmienky.html
+    if (!path.extname(p) && fs.existsSync(path.join(ROOT, p + '.html'))) p += '.html';
     const file = path.normalize(path.join(ROOT, p));
     if (!file.startsWith(ROOT) || file.includes(path.join(ROOT, 'tests')) || file.includes('node_modules') || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
       res.writeHead(404); return res.end('404');

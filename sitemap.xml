@@ -17,4 +17,16 @@
     <xhtml:link rel="alternate" hreflang="ru" href="https://turno.sk/?lang=ru"/>
     <xhtml:link rel="alternate" hreflang="x-default" href="https://turno.sk/"/>
   </url>
+  <url>
+    <loc>https://turno.sk/ochrana-sukromia</loc>
+    <lastmod>2026-12-08</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
+  <url>
+    <loc>https://turno.sk/podmienky</loc>
+    <lastmod>2026-12-08</lastmod>
+    <changefreq>yearly</changefreq>
+    <priority>0.3</priority>
+  </url>
 </urlset>

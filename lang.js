@@ -1436,3 +1436,10 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
     lpQ8:'Sind meine Daten sicher?', lpQA8:'Jeder Betrieb sieht nur seine Daten, der Zugriff ist auf Datenbankebene geschützt und Mitarbeiter sehen nur ihre eigenen Schichten. Du kannst deinen Betrieb samt Daten jederzeit löschen.'
   });
 })(window.LANGS);
+
+/* ---------- PRAVNE STRANKY (odkazy na /ochrana-sukromia a /podmienky) ---------- */
+(function(L){
+  Object.assign(L.sk, { privacyLink:'Ochrana súkromia', termsLink:'Podmienky používania' });
+  Object.assign(L.en, { privacyLink:'Privacy policy', termsLink:'Terms of use' });
+  Object.assign(L.de, { privacyLink:'Datenschutz', termsLink:'Nutzungsbedingungen' });
+})(window.LANGS);

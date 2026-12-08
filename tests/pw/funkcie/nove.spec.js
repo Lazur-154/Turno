@@ -106,3 +106,27 @@ test('vlastník vidí cenu plánu s DPH v Nastaveniach / cenníku', async ({ bro
   await expect(page.locator('.plan-tier-list')).toContainText('s DPH');
   await expect(page.locator('.plan-tier-list')).toContainText('bez DPH');
 });
+
+test('právne stránky: odkazy v päte a na prihlásení, /ochrana-sukromia a /podmienky fungujú', async ({ browser }) => {
+  const { page } = await newUser(browser, IPHONE);
+  await page.goto('./?lang=sk');
+  const foot = page.locator('[data-test=lp-footer]');
+  await expect(foot.locator('[data-test=link-privacy]')).toHaveText('Ochrana súkromia');
+  await expect(foot.locator('[data-test=link-terms]')).toHaveText('Podmienky používania');
+  await page.click('[data-act=landing-go][data-v=owner]');
+  await expect(page.locator('.login [data-test=link-privacy]')).toBeVisible();
+  await page.click('.login [data-test=link-privacy]');
+  await expect(page).toHaveURL(/\/ochrana-sukromia$/);
+  await expect(page.locator('h1')).toHaveText('Ochrana osobných údajov');
+  for (const s of ['Filip Lazúr', 'Supabase', 'Európskej únii', 'len tvoje meno a e-mailovú adresu', 'na výmaz', 'nepredávame']) {
+    await expect(page.locator('body')).toContainText(s);
+  }
+  await page.click('footer a[href="/podmienky"]');
+  await expect(page).toHaveURL(/\/podmienky$/);
+  await expect(page.locator('h1')).toHaveText('Podmienky používania');
+  await page.click('a.back');
+  await expect(page.locator('[data-test=lp-title]')).toBeVisible();
+  // anglicky jazyk -> preklad odkazov
+  await page.goto('./?lang=en');
+  await expect(page.locator('[data-test=lp-footer] [data-test=link-privacy]')).toHaveText('Privacy policy');
+});
