@@ -918,7 +918,10 @@ function punchErr(e){
   /* po odmietnuti polohy chceme pri dalsom pokuse cerstvu polohu (clovek mohol prave prist) */
   if(/prilis_daleko|mimo_oblasti|poloha_chyba/.test(m)) S.geoFresh=true;
   if(!navigator.onLine || /failed to fetch|networkerror|load failed/i.test(m)) return t('errOffline');
-  if(m.indexOf('already on shift')>=0) return t('errAlreadyOnShift');
+  if(m.indexOf('already on shift')>=0) return (typeof staleOpenShift==='function' && staleOpenShift()) ? t('errOldShift') : t('errAlreadyOnShift');
+  if(m.indexOf('only today')>=0) return t('errOldShift');
+  if(/not departed|no shift|not your shift/.test(m)) return t('errShiftChanged');
+  if(m.indexOf('not allowed')>=0) return t('readOnlyNote');
   if(m.indexOf('predplatne_vyprsalo')>=0) return t('lockedEmpMsg');
   if(m.indexOf('too_many')>=0) return t('errTooMany');
   if(m.indexOf('prilis_rychlo')>=0) return t('errTooFast');
@@ -929,7 +932,7 @@ function punchErr(e){
   if(m.indexOf('not latest shift')>=0) return t('errFixTooLate');
   if(m.indexOf('prilis_daleko')>=0){
     const mm = m.match(/prilis_daleko:(\d+)(?::(\d+))?/)||[];
-    return t('geoTooFar').replace('{m}', mm[1]||'?').replace('{r}', mm[2]||S.geoRadius);
+    return t(mm[2]?'geoTooFarJob':'geoTooFar').replace('{m}', mm[1]||'?').replace('{r}', mm[2]||S.geoRadius);
   }
   if(m.indexOf('mimo_oblasti')>=0) return t('geoOutsideArea');
   if(m.indexOf('poloha_chyba')>=0) return t('geoNoFix');
@@ -938,8 +941,26 @@ function punchErr(e){
   if(m.indexOf('zly_kod')>=0) return t('badCode');
   if(m.indexOf('zakazka_neplatna')>=0) return t('zkErrInvalid');
   if(m.indexOf('ziadna_otvorena_zmena')>=0) return t('zkErrNoShift');
-  return t('readOnlyNote');
+  return t('errGeneric');
 }
+/* zmena z predvcera a starsia, stale otvorena: zamestnanec ju uz ukoncit nevie (len majitel) */
+function staleOpenShift(){
+  const me=S.me; if(!me || S.role!=='employee') return null;
+  const y=new Date(); y.setDate(y.getDate()-1);
+  const yISO=iso(y);
+  return (S.shifts||[]).filter(s=>s.employee_id===me.id && s.arrival && !s.departure && s.date<yISO)
+    .sort((a,b)=>a.date.localeCompare(b.date))[0] || null;
+}
+/* po nejasnej odpovedi servera (stratena odpoved, zmena z ineho zariadenia) si nacitame zmeny znova */
+async function resyncMine(){
+  if(S.role!=='employee' || !S.myCode) return;
+  try{
+    S.shifts=await DB.employeeShifts(S.myCode);
+    try{ await loadEmpZakazky(S.myCode); }catch(e){}
+    render();
+  }catch(e){}
+}
+function needsResync(e){ return /already on shift|not departed|no shift|not your shift|not latest shift/.test(String((e&&e.message)||'')); }
 function getPos(timeoutMs){
   return new Promise(resolve=>{
     if(!navigator.geolocation) return resolve(null);
@@ -1155,9 +1176,10 @@ function grossHoursOf(sh,now=Date.now()){
 }
 function breakHoursOf(sh,now=Date.now()){
   const cap = sh.departure ? new Date(sh.departure).getTime() : now;
+  const from = sh.arrival ? new Date(sh.arrival).getTime() : -Infinity;
   return brs(sh).reduce((a,b)=>{
     if(!b.s)return a;
-    const st=new Date(b.s).getTime();
+    const st=Math.max(new Date(b.s).getTime(), from);
     const en=b.e?new Date(b.e).getTime():cap;
     return a+Math.max(0,(Math.min(en,cap)-st)/3600000);
   },0);
@@ -1751,13 +1773,13 @@ const DB = {
      povodna zmena sa uzavrie presne v 90. minute (nie teraz — inak by mu
      to zapisalo hodinovu-a-polovu prestavku) a rovno zacne NOVA zmena —
      preto vtedy pole obsahuje obe. Volajuci to musi oba riadky ulozit. */
-  async empPunch(code, shiftId, action, pos, qr, zk){
+  async empPunch(code, shiftId, action, pos, qr, zk, bez){
     if(!LIVE){
       if(MEM.settings.punch_mode!=='self') throw new Error('not allowed');
       const sh=MEM.shifts.find(x=>x.id===shiftId);
       const me=MEM.employees.find(e=>String(e.access_code)===code);
       if(!sh||!me||sh.employee_id!==me.id||sh.date!==todayISO()) throw new Error('not allowed');
-      if(zk) sh.zakazka_id=zk;
+      if(zk) sh.zakazka_id=zk; else if(bez) sh.zakazka_id=null;
       const CUTOFF_MS=90*60000;
       const now=new Date(), nowIso=now.toISOString();
       const list=Array.isArray(sh.breaks)?sh.breaks.slice():[];
@@ -1796,7 +1818,7 @@ const DB = {
     const data = await sbop(()=>sb.rpc('emp_punch_geo',{
       p_code:code, p_shift:shiftId, p_action:action,
       p_lat:(pos&&pos.lat)??null, p_lon:(pos&&pos.lon)??null,
-      p_acc:(pos&&pos.acc)??null, p_qr:qr||null, p_zakazka_id:zk||null}));
+      p_acc:(pos&&pos.acc)??null, p_qr:qr||null, p_zakazka_id:zk||null, p_bez_zakazky:!!bez}));
     if(data && data.error) throw new Error(data.error);
     return data||null;
   },
@@ -1901,7 +1923,7 @@ function zakazkaNameOf(sh){ const z=sh&&zakazkaById(sh.zakazka_id); return z ? z
 function zkActive(){ return (S.zakazky||[]).filter(z=>z.aktivna!==false); }
 function zkOptions(sel, inclId){
   const list=zkActive().slice();
-  const extra=inclId && !list.some(z=>z.id===inclId) ? zakazkaById(inclId) : null;
+  const extra=inclId && !list.some(z=>z.id===inclId) ? (zakazkaById(inclId) || {id:inclId, nazov:t('zkCol'), aktivna:false}) : null;
   if(extra) list.push(extra);
   return `<option value="">${t('zkNone')}</option>`+list.map(z=>
     `<option value="${z.id}" ${z.id===sel?'selected':''}>${esc(z.nazov)}${z.aktivna===false?' ('+t('archivedTag')+')':''}</option>`).join('');
@@ -2344,7 +2366,7 @@ function viewEmployeeLogin(){
   return `
     <div class="fg">
       <div><label>${t('code')}</label>
-        <input id="li-code" inputmode="numeric" maxlength="6" class="mono"
+        <input id="li-code" inputmode="numeric" maxlength="12" autocomplete="one-time-code" class="mono"
                style="font-size:26px;text-align:center;padding:18px;letter-spacing:.2em"></div>
     </div>
     <div class="err">${esc(S.loginErr)}</div>
@@ -4070,7 +4092,10 @@ function viewMine(){
   const mineDetail = S.minePick ? mineDayDetail(S.minePick) : '';
 
   // dnesne zmeny — s tlacidlami, ak to vlastnik povolil
-  const today=all.filter(s=>s.date===todayISO())
+  const yDay=new Date(); yDay.setDate(yDay.getDate()-1);
+  const yISO=iso(yDay);
+  /* nocna zmena: vcerajsia, stale otvorena zmena patri medzi dnesne (odchod/prestavka po polnoci) */
+  const today=all.filter(s=>s.date===todayISO() || (s.date===yISO && s.arrival && !s.departure))
     .sort((a,b)=>(a.plan_start||'').localeCompare(b.plan_start||''));
   let todayBlock;
   /* aj ked si zamestnanec sam nepicha, poznamku k dnesnej zmene napisat moze */
@@ -4099,6 +4124,13 @@ function viewMine(){
       <div class="status">${t('shiftNotStarted')}</div>
       <button class="punch-big" data-act="my-start">${t('arrive')}</button>
     </div>`;
+  }
+  const stale = S.punchMode==='self' ? staleOpenShift() : null;
+  if(stale && !today.some(s=>s.arrival && !s.departure)){
+    const sd=new Date(stale.date+'T00:00:00');
+    todayBlock=`<div class="card" style="margin-bottom:20px" data-test="stale-shift">
+      <div class="status">${esc(t('staleShiftMsg').replace('{d}', sd.getDate()+'. '+(sd.getMonth()+1)+'.').replace('{t}', hhmm(stale.arrival)))}</div>
+    </div>${todayNotes}`;
   }
 
   return `${me.rola?`<div class="eyebrow" style="margin-bottom:10px" data-test="my-role">${esc(me.rola)}</div>`:''}
@@ -4693,6 +4725,11 @@ function openModal(html){
 /* Escape zatvori okno */
 document.addEventListener('keydown',ev=>{
   if(ev.key==='Escape'&&modalHost.innerHTML){ ev.preventDefault(); closeModal(); }
+  /* Enter v poli s kodom = Vstupit */
+  if(ev.key==='Enter' && ev.target && ev.target.id==='li-code'){
+    ev.preventDefault();
+    const b=document.querySelector('[data-act="signin-emp"]'); if(b) b.click();
+  }
 });
 
 /* ---------- TLACITELNY MESACNY VYKAZ ----------
@@ -5048,7 +5085,7 @@ document.addEventListener('click',async ev=>{
         S.geoFresh=false;
         if(sh){ if(zk) sh.zakazka_id=zk; S.shifts.push(sh); S.justStamped=sh.id; }
         render(); S.justStamped=null;
-      }catch(e){ el.disabled=false; toast(punchErr(e)); }
+      }catch(e){ el.disabled=false; toast(punchErr(e)); if(needsResync(e)) resyncMine(); }
       break;
     }
     /* Omylom ukoncena zmena — zamestnanec si ju moze sam vratit, ak je to
@@ -5065,7 +5102,7 @@ document.addEventListener('click',async ev=>{
           if(i>=0) S.shifts[i]={...S.shifts[i], ...sh};
         }
         S.justStamped=id; render(); S.justStamped=null;
-      }catch(e){ el.disabled=false; toast(punchErr(e)); }
+      }catch(e){ el.disabled=false; toast(punchErr(e)); if(needsResync(e)) resyncMine(); }
       break;
     }
     case 'my-fix': openModal(myFixModalBody(el.dataset.id)); break;
@@ -5161,16 +5198,16 @@ document.addEventListener('click',async ev=>{
       const id=el.dataset.id;
       if(el.disabled || S.punchBusy) break;
       /* zakazky: pri odchode sa clovek potvrdi/vyberie zakazku; pri prichode ide predvolba */
-      let zk=null;
+      let zk=null, bez=false;
       if(a==='my-out' && zkActive().length){
         if(!el.dataset.zkok){ openModal(zkOutModalBody(id)); break; }
         const zSel=document.getElementById('zk-out-sel');
         zk=(zSel&&zSel.value)||null;
         closeModal();
         const cur=S.shifts.find(x=>x.id===id);
-        if(!zk && cur && cur.zakazka_id){
-          try{ await DB.empNastavZakazku(S.myCode, null); cur.zakazka_id=null; }catch(e){ toast(punchErr(e)); break; }
-        }
+        /* nezmenena volba = nechaj zakazku tak (aj archivovanu); "Bez zakazky" posle server atomicky s odchodom */
+        if(cur && zk && zk===cur.zakazka_id) zk=null;
+        else if(!zk && cur && cur.zakazka_id) bez=true;
       }else if(a==='my-in' && S.zkPick && zakazkaById(S.zkPick)){ zk=S.zkPick; }
       S.punchBusy=true;
       try{
@@ -5191,9 +5228,10 @@ document.addEventListener('click',async ev=>{
         }
       }
       try{
-        const upd=await DB.empPunch(S.myCode, id, map[a], pos, S.qrScanned, zk);
+        const upd=await DB.empPunch(S.myCode, id, map[a], pos, S.qrScanned, zk, bez);
         S.geoFresh=false;
-        if(zk){ const zs=S.shifts.find(x=>x.id===id); if(zs) zs.zakazka_id=zk; }
+        if(zk || bez){ const zs=S.shifts.find(x=>x.id===id); if(zs) zs.zakazka_id=bez?null:zk; }
+        if(map[a]==='break_end' && Array.isArray(upd) && upd.length>1) toastLong(t('brkLongSplit'));
         /* Normalne pole s jednym riadkom (tato zmena); ked niekto zabudol
            vypnut prestavku dlhsie ako 90 min, pribudne aj druhy — nova,
            uz bezaica zmena — tu treba pridat, nie len zluzit. */
@@ -5204,7 +5242,7 @@ document.addEventListener('click',async ev=>{
           else { const o=S.shifts.find(x=>x.id===id); if(o&&o.zakazka_id&&!row.zakazka_id) row.zakazka_id=o.zakazka_id; S.shifts.push(row); }
         });
         S.justStamped=id; render(); S.justStamped=null;
-      }catch(e){ toast(punchErr(e)); }
+      }catch(e){ toast(punchErr(e)); if(needsResync(e)) resyncMine(); }
       }finally{ S.punchBusy=false; }
       break;
     }
@@ -5576,7 +5614,8 @@ document.addEventListener('click',async ev=>{
       break;
     }
     case 'signin-emp': {
-      const code=(document.getElementById('li-code').value||'').trim();
+      const code=(document.getElementById('li-code').value||'').replace(/\s/g,'');
+      if(!/^\d{6}$/.test(code)){ S.loginErr=t('codeFormat'); render(); break; }
       if(el.disabled) break;
       el.disabled=true;
       let ok=false;
@@ -5861,8 +5900,10 @@ document.addEventListener('click',async ev=>{
       const typ=(document.getElementById('np-typ')||{}).value||'dovolenka';
       const od=(document.getElementById('np-od')||{}).value||'';
       const dd=(document.getElementById('np-do')||{}).value||'';
-      const pozn=((document.getElementById('np-pozn')||{}).value||'').trim().slice(0,500);
+      const pozn=Array.from(((document.getElementById('np-pozn')||{}).value||'').trim()).slice(0,500).join('');
       if(!od || !dd || od>dd){ toast(t('npErrDatumy')); break; }
+      { const lo=new Date(); lo.setDate(lo.getDate()-90); const hi=new Date(); hi.setDate(hi.getDate()+400);
+        if(od<iso(lo) || dd>iso(hi)){ toastLong(t('npErrRozsah')); break; } }
       if(npDays(od,dd,false)>367){ toast(t('npErrDlho')); break; }
       if(el.disabled) break;
       el.disabled=true;
@@ -5878,7 +5919,7 @@ document.addEventListener('click',async ev=>{
       const empId=el.dataset.id;
       const typ=(document.getElementById('npo-typ')||{}).value||'dovolenka';
       const od=(document.getElementById('npo-od')||{}).value||'', dd=(document.getElementById('npo-do')||{}).value||'';
-      const pozn=((document.getElementById('npo-pozn')||{}).value||'').trim().slice(0,500)||null;
+      const pozn=Array.from(((document.getElementById('npo-pozn')||{}).value||'').trim()).slice(0,500).join('')||null;
       if(!od || !dd || od>dd){ toast(t('npErrDatumy')); break; }
       if(npDays(od,dd,false)>366){ toast(t('npErrDlho')); break; }
       if(el.disabled) break;
@@ -6077,6 +6118,7 @@ setInterval(()=>{
           if(!ok){
             /* kod uz neplati (napr. zamestnanca vlastnik zmazal) */
             try{ localStorage.removeItem(EMP_CODE_KEY); }catch(e2){}
+            S.landing=false; S.loginTab='employee'; S.loginErr=t('codeGone');
           }
         }catch(e){
           /* vypadok siete pri starte — kod v localStorage nechavame,

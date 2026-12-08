@@ -1264,9 +1264,30 @@ ru:{ label:'Русский', locale:'ru-RU', cur:'₽',
 (function(L){
   const add=(c,o)=>Object.assign(L[c],o);
   add('sk',{ fnTitle:'Názov firmy', fnPh:'napr. Kaviareň U Anny', fnHint:'Zobrazí sa v hlavičke tlačeného výkazu.', prRunning:'prebieha',
-    errNumber:'Zadaj platné číslo (napr. 9,50).', titleRequired:'Zadaj názov.', npOwnerAdd:'Zapísať neprítomnosť', npOwnerSave:'Uložiť ako schválenú' });
+    errNumber:'Zadaj platné číslo (napr. 9,50).', titleRequired:'Zadaj názov.', npOwnerAdd:'Zapísať neprítomnosť', npOwnerSave:'Uložiť ako schválenú',
+    errOldShift:'Máš neukončenú zmenu z minulých dní. Ukončiť ju môže už len majiteľ – daj mu vedieť.',
+    staleShiftMsg:'Zmena z {d} (príchod {t}) nie je ukončená. Ukončiť ju môže už len majiteľ – daj mu vedieť. Potom si môžeš zapísať nový príchod.',
+    errShiftChanged:'Zmena sa medzitým zmenila (napr. na inom zariadení). Načítavam aktuálny stav…',
+    geoTooFarJob:'Si {m} m od miesta zákazky, povolený okruh je {r} m.',
+    brkLongSplit:'Prestávka trvala viac ako 90 minút, preto sa predchádzajúca zmena ukončila a začala nová.',
+    npErrRozsah:'Žiadosť môže začínať najviac 90 dní dozadu a končiť najviac 400 dní dopredu.',
+    codeFormat:'Kód má 6 číslic.', codeGone:'Tvoj kód už neplatí. Vypýtaj si nový od majiteľa.' });
   add('en',{ fnTitle:'Business name', fnPh:'e.g. Anna’s Café', fnHint:'Shown in the header of the printed report.', prRunning:'in progress',
-    errNumber:'Enter a valid number (e.g. 9.50).', titleRequired:'Enter a name.', npOwnerAdd:'Record an absence', npOwnerSave:'Save as approved' });
+    errNumber:'Enter a valid number (e.g. 9.50).', titleRequired:'Enter a name.', npOwnerAdd:'Record an absence', npOwnerSave:'Save as approved',
+    errOldShift:'You have an unfinished shift from a previous day. Only the owner can close it now – let them know.',
+    staleShiftMsg:'Your shift from {d} (arrival {t}) was not closed. Only the owner can close it now – let them know. Then you can clock in again.',
+    errShiftChanged:'The shift changed in the meantime (e.g. on another device). Loading the current state…',
+    geoTooFarJob:'You are {m} m from the job site, the allowed radius is {r} m.',
+    brkLongSplit:'The break lasted more than 90 minutes, so the previous shift was closed and a new one started.',
+    npErrRozsah:'A request can start at most 90 days back and end at most 400 days ahead.',
+    codeFormat:'The code has 6 digits.', codeGone:'Your code is no longer valid. Ask the owner for a new one.' });
   add('de',{ fnTitle:'Name des Betriebs', fnPh:'z. B. Café Anna', fnHint:'Erscheint im Kopf des gedruckten Berichts.', prRunning:'läuft',
-    errNumber:'Gib eine gültige Zahl ein (z. B. 9,50).', titleRequired:'Gib einen Namen ein.', npOwnerAdd:'Abwesenheit eintragen', npOwnerSave:'Als genehmigt speichern' });
+    errNumber:'Gib eine gültige Zahl ein (z. B. 9,50).', titleRequired:'Gib einen Namen ein.', npOwnerAdd:'Abwesenheit eintragen', npOwnerSave:'Als genehmigt speichern',
+    errOldShift:'Du hast eine nicht beendete Schicht von einem früheren Tag. Beenden kann sie nur noch der Inhaber – sag ihm Bescheid.',
+    staleShiftMsg:'Deine Schicht vom {d} (Kommen {t}) wurde nicht beendet. Beenden kann sie nur noch der Inhaber – sag ihm Bescheid. Danach kannst du wieder Kommen erfassen.',
+    errShiftChanged:'Die Schicht wurde inzwischen geändert (z. B. auf einem anderen Gerät). Aktueller Stand wird geladen…',
+    geoTooFarJob:'Du bist {m} m vom Einsatzort entfernt, erlaubt sind {r} m.',
+    brkLongSplit:'Die Pause dauerte länger als 90 Minuten, daher wurde die vorherige Schicht beendet und eine neue begonnen.',
+    npErrRozsah:'Ein Antrag darf höchstens 90 Tage zurück beginnen und höchstens 400 Tage im Voraus enden.',
+    codeFormat:'Der Code hat 6 Ziffern.', codeGone:'Dein Code ist nicht mehr gültig. Frag den Inhaber nach einem neuen.' });
 })(window.LANGS);
