@@ -1340,9 +1340,10 @@ function isRetryableErr(e){
   const msg = String((e.message||'')+' '+(e.code||'')+' '+(e.status||''));
   return /jwt|jws|token|expired|401|403|permission denied for|PGRST301|failed to fetch|networkerror|network error|load failed/i.test(msg);
 }
-async function sbop(factory){
+async function sbop(factory, opt){
   let res = await factory();
-  if(res && res.error && isRetryableErr(res.error)){
+  const netErr = res && res.error && /failed to fetch|networkerror|network error|load failed/i.test(String(res.error.message||''));
+  if(res && res.error && isRetryableErr(res.error) && !(opt && opt.noNetRetry && netErr)){
     try{ if(sb) await sb.auth.refreshSession(); }catch(_){}
     await new Promise(r=>setTimeout(r,500));
     res = await factory();
@@ -1351,6 +1352,26 @@ async function sbop(factory){
   return res ? res.data : undefined;
 }
 
+function newUuid(){
+  try{ if(crypto.randomUUID) return crypto.randomUUID(); }catch(e){}
+  const b=crypto.getRandomValues(new Uint8Array(16)); b[6]=(b[6]&15)|64; b[8]=(b[8]&63)|128;
+  const h=[...b].map(x=>x.toString(16).padStart(2,'0')).join('');
+  return h.slice(0,8)+'-'+h.slice(8,12)+'-'+h.slice(12,16)+'-'+h.slice(16,20)+'-'+h.slice(20);
+}
+/* INSERT odolny voci stratenej odpovedi: id generuje klient, takze opakovany pokus
+   (sbop po "failed to fetch") nevytvori druhy riadok — narazi na duplicitne id a vratime ten prvy. */
+async function sbInsert(table, payload, cols){
+  const row={...payload}; if(!row.id) row.id=newUuid();
+  try{ return await sbop(()=>sb.from(table).insert(row).select(cols||'*').single()); }
+  catch(e){
+    if(String(e&&e.code)==='23505'){
+      let ex=null;
+      try{ ex=await sbop(()=>sb.from(table).select(cols||'*').eq('id',row.id).maybeSingle()); }catch(_){}
+      if(ex) return ex;
+    }
+    throw e;
+  }
+}
 const DB = {
   async signIn(email,password){
     if(!LIVE) throw new Error('demo');
@@ -1410,7 +1431,7 @@ const DB = {
   },
   async addRola(row){
     if(!LIVE){ const r={id:'r'+Date.now(), ...row}; (MEM.roly=MEM.roly||[]).push(r); return r; }
-    return sbop(()=>sb.from('roly').insert({...row, owner_id:S.ownerId}).select('id,nazov,sadzba').single());
+    return sbInsert('roly', {...row, owner_id:S.ownerId}, 'id,nazov,sadzba');
   },
   async updateRola(id, patch){
     if(!LIVE){ const r=(MEM.roly||[]).find(x=>x.id===id); if(r) Object.assign(r,patch); return; }
@@ -1446,7 +1467,7 @@ const DB = {
   },
   async addZakazka(row){
     if(!LIVE){ const z={id:'z'+Date.now(), aktivna:true, geo_radius:100, ...row}; (MEM.zakazky=MEM.zakazky||[]).push(z); return z; }
-    return sbop(()=>sb.from('zakazky').insert({...row, owner_id:S.ownerId}).select('id,nazov,adresa,geo_lat,geo_lon,geo_radius,aktivna,created_at').single());
+    return sbInsert('zakazky', {...row, owner_id:S.ownerId}, 'id,nazov,adresa,geo_lat,geo_lon,geo_radius,aktivna,created_at');
   },
   async updateZakazka(id, patch){
     if(!LIVE){ const z=(MEM.zakazky||[]).find(x=>x.id===id); if(z) Object.assign(z,patch); return; }
@@ -1489,7 +1510,7 @@ const DB = {
   async npOwnerAdd(row){
     if(!LIVE){ const r={id:'np'+Date.now(), created_at:new Date().toISOString(), vybavene_at:new Date().toISOString(), ...row}; (MEM.nepritomnosti=MEM.nepritomnosti||[]).push(r); return r; }
     const payload={...row}; if(S.ownerId) payload.owner_id=S.ownerId;
-    return await sbop(()=>sb.from('nepritomnosti').insert(payload).select('id,employee_id,typ,od,do_dna,poznamka,stav,created_at,vybavene_at').single());
+    return await sbInsert('nepritomnosti', payload, 'id,employee_id,typ,od,do_dna,poznamka,stav,created_at,vybavene_at');
   },
   async npSetStav(id, stav){
     if(!LIVE){ const r=(MEM.nepritomnosti||[]).find(x=>x.id===id); if(r){ r.stav=stav; r.vybavene_at=new Date().toISOString(); } return; }
@@ -1571,11 +1592,12 @@ const DB = {
     // Kod sa moze zrazit s uz existujucim (unique owner_id+access_code).
     // Skusime az 6x s novym kodom, nez to vzdame.
     let lastErr=null;
+    const fixedId=newUuid();
     for(let attempt=0; attempt<6; attempt++){
-      const payload = {...row, access_code: attempt===0 ? row.access_code : makeCode()};
+      const payload = {...row, id:fixedId, access_code: attempt===0 ? row.access_code : makeCode()};
       if(S.ownerId) payload.owner_id = S.ownerId;
       try{
-        return await sbop(()=>sb.from('employees').insert(payload).select().single());
+        return await sbInsert('employees', payload);
       }catch(error){
         lastErr=error;
         // 23505 = duplicitny zaznam -> ma zmysel skusit iny kod
@@ -1621,7 +1643,7 @@ const DB = {
   async addNote(row){
     if(!LIVE){const n={id:'n'+Date.now(),created_at:new Date().toISOString(),done:false,...row};MEM.notes.unshift(n);return n;}
     const payload = S.ownerId ? {...row, owner_id:S.ownerId} : row;
-    return sbop(()=>sb.from('notes').insert(payload).select().single());
+    return sbInsert('notes', payload);
   },
   async updateNote(id,patch){
     if(!LIVE){const r=MEM.notes.find(n=>n.id===id); if(r)Object.assign(r,patch); return;}
@@ -1642,7 +1664,7 @@ const DB = {
       (MEM.payments=MEM.payments||[]).push(p); return p;
     }
     const payload = S.ownerId ? {...row, owner_id:S.ownerId} : row;
-    return sbop(()=>sb.from('payments').insert(payload).select().single());
+    return sbInsert('payments', payload);
   },
   async removePayment(id){
     if(!LIVE){ if(MEM.payments) MEM.payments=MEM.payments.filter(p=>p.id!==id); return; }
@@ -1651,7 +1673,7 @@ const DB = {
   async addShift(row){
     if(!LIVE){const s={id:'s'+Date.now()+Math.random().toString(36).slice(2,6),...row};MEM.shifts.push(s);return s;}
     const payload = S.ownerId ? {...row, owner_id:S.ownerId} : row;
-    return sbop(()=>sb.from('shifts').insert(payload).select().single());
+    return sbInsert('shifts', payload);
   },
   async updateShift(id,patch){
     if(!LIVE){const r=MEM.shifts.find(s=>s.id===id); if(r)Object.assign(r,patch); return;}
@@ -1848,7 +1870,7 @@ const DB = {
       if(!me) throw new Error('zly_kod');
       return demoStationPunch(me);
     }
-    const data = await sbop(()=>sb.rpc('emp_punch_station',{p_code:code, p_station:stationToken}));
+    const data = await sbop(()=>sb.rpc('emp_punch_station',{p_code:code, p_station:stationToken}), {noNetRetry:true});
     if(data && data.error) throw new Error(data.error);
     return data||null;
   },
@@ -1895,7 +1917,7 @@ const DB = {
       if(!me) throw new Error('zly_kod');
       return demoStationPunch(me);
     }
-    const data = await sbop(()=>sb.rpc('emp_punch_station_face',{p_employee_id:employeeId, p_station:stationToken}));
+    const data = await sbop(()=>sb.rpc('emp_punch_station_face',{p_employee_id:employeeId, p_station:stationToken}), {noNetRetry:true});
     if(data && data.error) throw new Error(data.error);
     return data||null;
   },
@@ -2187,13 +2209,14 @@ const modalHost=document.getElementById('modal');
 
 /* Prekreslenie prihlasovacich obrazoviek nesmie zmazat, co clovek prave pise
    (napr. ked sa medzitym dotiahne cennik). Zachovame hodnoty poli aj fokus. */
-function keepInputs(fn){
+function keepInputs(fn, force){
   const vals={}; let focusId=null, selS=null, selE=null;
   root.querySelectorAll('input[id],textarea[id]').forEach(el=>{ if(!el.readOnly) vals[el.id]=el.value; });
   const a=document.activeElement;
   if(a && a.id && root.contains(a)){ focusId=a.id; try{ selS=a.selectionStart; selE=a.selectionEnd; }catch(e){} }
   fn();
-  Object.keys(vals).forEach(id=>{ const el=document.getElementById(id); if(el && vals[id] && !el.value) el.value=vals[id]; });
+  Object.keys(vals).forEach(id=>{ const el=document.getElementById(id); if(!el || el.type==='checkbox' || el.type==='radio') return;
+    if(force ? el.value!==vals[id] : (vals[id] && !el.value)) el.value=vals[id]; });
   if(focusId){ const el=document.getElementById(focusId); if(el){ try{ el.focus({preventScroll:true}); if(selS!==null) el.setSelectionRange(selS,selE); }catch(e){} } }
 }
 function render(){
@@ -5620,7 +5643,7 @@ document.addEventListener('click',async ev=>{
       el.disabled=true;
       let ok=false;
       try{ ok=await enterEmployee(code); }
-      catch(e){ S.loginErr=/too_many/i.test(String(e&&e.message))?t('errTooMany'):(!navigator.onLine?t('errOffline'):t('badCode')); el.disabled=false; render(); break; }
+      catch(e){ S.loginErr=/too_many/i.test(String(e&&e.message))?t('errTooMany'):((!navigator.onLine || (LIVE && !sb) || /failed to fetch|networkerror|load failed/i.test(String(e&&e.message)))?t('errOffline'):t('badCode')); el.disabled=false; render(); break; }
       if(!ok){ S.loginErr=t('badCode'); el.disabled=false; render(); }
       break;
     }
@@ -5641,7 +5664,7 @@ document.addEventListener('click',async ev=>{
         await DB.updateShift(id,{arrival:now});
         S.shifts.find(x=>x.id===id).arrival=now;
         S.justStamped=id; setUndo(id,'arrival'); render(); S.justStamped=null;
-      }catch(err){ dbErr(err); }
+      }catch(err){ el.disabled=false; dbErr(err); }
       break;
     }
     case 'punch-out': {
@@ -5649,14 +5672,19 @@ document.addEventListener('click',async ev=>{
       const now=new Date().toISOString();
       const sh=S.shifts.find(x=>x.id===id);
       // ak je prave na prestavke, uzavri ju tym istym casom
+      if(!sh || el.disabled) break;
       const patch={departure:now};
+      let list=null;
       if(onBreak(sh)){
-        const list=brs(sh).slice();
+        list=brs(sh).slice();
         list[list.length-1]={...list[list.length-1],e:now};
-        patch.breaks=list; sh.breaks=list;
+        patch.breaks=list;
       }
+      el.disabled=true;
+      /* lokalny stav menime az po uspesnom zapise (inak by pri chybe siete prestavka v DB ostala otvorena) */
       try{ await DB.updateShift(id,patch); }
-      catch(err){ dbErr(err); break; }
+      catch(err){ el.disabled=false; dbErr(err); break; }
+      if(list) sh.breaks=list;
       sh.departure=now;
       S.justStamped=id; setUndo(id,'departure'); render(); S.justStamped=null; break;
     }
@@ -5711,7 +5739,11 @@ document.addEventListener('click',async ev=>{
       const to=document.getElementById('w-to').value;
       const days=[...document.querySelectorAll('#bp-days [data-act=w-day][aria-pressed=true]')].map(b=>b.dataset.v);
       if(!days.length){ toast(t('noDays')); return; }
+      if(el.disabled || S.bulkBusy) break;
+      el.disabled=true; S.bulkBusy=true;
+      const lbl=el.textContent; el.textContent='…';
       let made=0;
+      try{
       for(const emp of empIds){
         for(const key of days){
           // ak uz v ten den zmenu ma, nezdvojujeme ju
@@ -5723,6 +5755,7 @@ document.addEventListener('click',async ev=>{
           }catch(err){ dbErr(err); closeModal(); render(); return; }
         }
       }
+      }finally{ S.bulkBusy=false; el.disabled=false; el.textContent=lbl; }
       closeModal(); toast(t('createdN')+made); render(); break;
     }
 
@@ -5734,10 +5767,12 @@ document.addEventListener('click',async ev=>{
       const to=document.getElementById('m-to').value;
       if(!emp){toast(t('pickPerson'));return;}
       const row={employee_id:emp,date,plan_start:f,plan_end:to,arrival:null,departure:null,breaks:[]};
+      if(el.disabled) break;
+      el.disabled=true;
       try{
         const s=await DB.addShift(row);
         S.shifts.push(s); S.planPick=date; closeModal(); toast(t('added')); render();
-      }catch(err){ dbErr(err); }
+      }catch(err){ el.disabled=false; dbErr(err); }
       break;
     }
     case 'del-shift': {
@@ -6097,14 +6132,23 @@ setInterval(()=>{
   if(LIVE){
     S.loading=true;
     try{
-      const ses=await DB.session();
+      /* bez siete moze obnova prihlasenia visiet donekonecna — po 12 s to vzdame
+         a po navrate spojenia stranku obnovime (online handler) */
+      const TIMEOUT={};
+      const cas=ms=>new Promise(r=>setTimeout(()=>r(TIMEOUT),ms));
+      const ses=await Promise.race([DB.session(), cas(12000)]);
+      if(ses===TIMEOUT) throw Object.assign(new Error('boot_timeout'),{bootTimeout:true});
       if(ses && !S.recovery){
-        await loadOwnerData();
+        const r=await Promise.race([loadOwnerData(), cas(15000)]);
+        if(r===TIMEOUT) throw Object.assign(new Error('boot_timeout'),{bootTimeout:true});
       }else if(!ses && S.recovery){
         /* odkaz uz neplati (pouzity / stary) */
         S.recovery=false; S.landing=false; S.loginTab='forgot'; S.loginErr=t('resetExpired');
       }
-    }catch(e){console.warn(e)}
+    }catch(e){
+      console.warn(e);
+      if(e && e.bootTimeout){ S.reloadOnOnline=true; S.landing=false; S.loginTab='owner'; S.loginErr=t('errOffline'); }
+    }
     S.loading=false;
     /* Zamestnanec sa neprihlasuje cez Supabase Auth, len kodom, takze DB.session()
        o nom nic nevie. Bez tejto obnovy ho kazdy refresh / potiahnutie zhora
@@ -6121,9 +6165,10 @@ setInterval(()=>{
             S.landing=false; S.loginTab='employee'; S.loginErr=t('codeGone');
           }
         }catch(e){
-          /* vypadok siete pri starte — kod v localStorage nechavame,
-             skusi sa znova pri buduc otvoreni, clovek neprisiel o prihlasenie */
+          /* vypadok siete pri starte — kod v localStorage nechavame a po
+             obnoveni spojenia sa prihlasime sami (online handler) */
           console.warn(e);
+          S.pendingEmpCode=savedCode; S.landing=false; S.loginTab='employee'; S.loginErr=t('errOffline');
         }
       }
     }
@@ -6165,12 +6210,21 @@ setInterval(()=>{
     }
   });
   /* Vypadok internetu: pruh hore + po navrate dotiahneme cerstve data. */
-  window.addEventListener('offline', ()=>{ S.online=false; render(); });
+  /* prekreslenie po zmene spojenia nesmie zmazat rozpisane polia na stranke */
+  const softRender=()=>{ if(typeof keepInputs==='function') keepInputs(()=>render(), true); else render(); };
+  window.addEventListener('offline', ()=>{ S.online=false; softRender(); });
   window.addEventListener('online', async ()=>{
-    S.online=true; render();
+    if(S.reloadOnOnline){ location.reload(); return; }
+    S.online=true; softRender();
     try{
-      if(S.role==='owner' && LIVE){ await loadOwnerData(); render(); }
-      else if(S.role==='employee' && S.myCode){ S.shifts=await DB.employeeShifts(S.myCode); render(); }
+      if(S.role==='owner' && LIVE){ await loadOwnerData(); softRender(); }
+      else if(S.role==='employee' && S.myCode){ S.shifts=await DB.employeeShifts(S.myCode); softRender(); }
+      else if(!S.role && S.pendingEmpCode){
+        const c=S.pendingEmpCode;
+        const ok=await enterEmployee(c);
+        S.pendingEmpCode=null;
+        if(!ok){ try{ localStorage.removeItem(EMP_CODE_KEY); }catch(e2){} S.loginErr=t('codeGone'); render(); }
+      }
     }catch(e){}
   });
   /* PWA: nova verzia sa nainstaluje na pozadi; ked prevezme kontrolu,

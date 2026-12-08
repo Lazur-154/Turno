@@ -182,3 +182,12 @@ Po nasadení na produkciu (alebo proti testu cez `npm run serve` → http://127.
 - Slúži len na testy (`npm run test:boti`). Obsahuje pomocnú funkciu `test_exec` – **nikdy ju nedávaj na produkciu**.
 - Prístupy sú v `tests/.env` (nie je v gite). Ak ho nepotrebuješ, môžeš ho v Supabase pozastaviť (*Pause project*) – free plán ho aj tak po týždni nečinnosti pozastaví sám; pred ďalším testom ho stačí obnoviť (*Restore*).
 - Voliteľne: do `tests/.env` doplň `TEST_SUPABASE_SERVICE_ROLE_KEY` (Supabase turno-test → Project Settings → API Keys → *service_role*) – seed potom použije oficiálne `auth.admin` API.
+
+## 11. Nasadenie funkcií z 7.–8. 12. 2026 (zatiaľ LEN na teste)
+Poradie je dôležité – najprv databáza, až potom appka:
+1. Na produkčný Supabase aplikovať migrácie v tomto poradí:
+   `20261207010000_auto_prestavka`, `20261207020000_nepritomnosti`, `20261207030000_zakazky`,
+   `20261207040000_bezpecnost_testeri`, `20261207050000_nazov_firmy`, `20261207060000_opravy_zamestnanec`.
+2. Až potom zlúčiť vetvu `dokoncenie-turno` do `main` (GitHub Pages nasadí index.html, lang.js, sw.js).
+3. Skontrolovať: príchod/odchod zamestnanca, Nastavenia → Automatická prestávka, Zákazky, Neprítomnosti, Tlač výkazu.
+4. Brevo SMTP + slovenské e-maily (§ Brevo) a daňové údaje vo Whope (DPH 23 %) – stále na tebe.

@@ -14,7 +14,7 @@
 /* Pri kazdom nasadeni zmen VERSION (stara cache sa zmaze). Kod sa aj tak
    berie zo siete a obchadza HTTP cache prehliadaca (cache:'no-cache'),
    takze nova verzia sa prejavi hned pri dalsom otvoreni appky. */
-const VERSION = 'turno-2026-12-07a';
+const VERSION = 'turno-2026-12-08a';
 const SHELL = [
   './', './index.html', './lang.js', './manifest.json',
   './icon-192.png', './icon-512.png', './icon-maskable-512.png'
@@ -65,6 +65,26 @@ self.addEventListener('fetch', e => {
         .catch(() =>
           caches.match(req).then(hit => hit || caches.match('./index.html'))
         )
+    );
+    return;
+  }
+
+  // Kniznice z CDN (supabase-js, leaflet) a Google fonty: siet najprv, cache ako zaloha,
+  // aby sa appka otvorila aj offline po vyprsani HTTP cache prehliadaca.
+  const cdnLib = (url.hostname === 'cdn.jsdelivr.net' && url.pathname.startsWith('/npm/@supabase/')) ||
+                 (url.hostname === 'unpkg.com' && url.pathname.startsWith('/leaflet@')) ||
+                 url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com';
+  if (cdnLib) {
+    e.respondWith(
+      fetch(req)
+        .then(res => {
+          if (res && (res.ok || res.type === 'opaque')) {
+            const copy = res.clone();
+            caches.open(VERSION).then(c => c.put(req, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(req))
     );
     return;
   }

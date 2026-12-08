@@ -92,3 +92,10 @@ Navyše: ochrana proti dvojkliku pri píchaní (klient aj server – `pg_advisor
 - Overené: `whop-checkout` z turno.sk vráti platobnú stránku Whop (plán t5_m); Whop „Test webhook“ → 200, podpis overený.
 - Zistené: Whop pripočíta 23 % DPH k cene plánu. Rozhodnutie ostáva na majiteľovi (MANUALNE_KROKY §8).
 - E-maily (Brevo SMTP + SK šablóny): čaká na vytvorenie Brevo účtu majiteľom.
+
+## Nová úloha (7.–8. 12. 2026) – 4 fázy
+- Fáza 1: nová domovská stránka (presný text, „Ako to funguje“ scroll, title/meta). ✅
+- Fáza 2: automatická prestávka, neprítomnosti (dovolenka/lekár/PN + nárok), zákazky (+GPS), tlačový výkaz A4. ✅
+- Fáza 3: Playwright boti na TEST Supabase (`npm run test:bots`, 37 testov, PDF výkazy v test-results/vykazy). ✅
+- Fáza 4: 5 testerov (majiteľ, zamestnanec, účtovník, bezpečnosť, mobil/offline) → opravy → 37/37 zelené. ✅
+- Produkcia: migrácie 20261207010000–060000 NIE sú nasadené – postup v MANUALNE_KROKY.md §11.
