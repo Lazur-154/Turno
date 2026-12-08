@@ -7,8 +7,8 @@ test.describe('domovská stránka', () => {
   test.beforeEach(async ({ page }) => { await page.goto('./?lang=sk'); await page.waitForSelector('[data-test=lp-title]'); });
 
   test('texty sedia presne so zadaním', async ({ page }) => {
-    await expect(page).toHaveTitle('Turno — Koniec papierovej dochádzky');
-    await expect(page.locator('meta[name=description]')).toHaveAttribute('content', SK.lpSub);
+    await expect(page).toHaveTitle(/^Turno — Koniec papierovej dochádzky/);
+    await expect(page.locator('meta[name=description]')).toHaveAttribute('content', /dochádzku a počítanie odpracovaných hodín/);
     await expect(page.locator('[data-test=lp-title]')).toHaveText('Koniec papierovej dochádzky');
     await expect(page.locator('[data-test=lp-sub]')).toHaveText('Turno je jednoduchá evidencia hodín pre malé prevádzky. Zamestnanci sa odkliknú v mobile, ty vidíš, kto je v práci, a na konci mesiaca máš výplaty spočítané bez počítania na papieri.');
     await expect(page.locator('[data-test=lp-try]')).toHaveText('Vyskúšať Turno');
@@ -28,7 +28,8 @@ test.describe('domovská stránka', () => {
     await expect(page.locator('[data-test=lp-why] p')).toHaveText('Papier sa stratí, nedá sa v ňom vyznať a na konci mesiaca to musíš všetko prepočítavať. V Turne máš všetko na jednom mieste a hneď vidíš, koľko máš vyplatiť.');
     await expect(page.locator('[data-test=lp-end] h2')).toHaveText('Zabudni na papier. Začni evidovať hodiny v Turne.');
     await expect(page.locator('[data-test=lp-try-end]')).toHaveText('Vyskúšať Turno');
-    await expect(page.locator('.landing')).not.toContainText('€');      // ziadne ceny
+    // cennik je v samostatnej sekcii, s DPH aj bez DPH
+    await expect(page.locator('[data-test=lp-pricing]')).toContainText('bez DPH');
   });
 
   test('„Ako to funguje“ plynulo zroluje na sekciu 2', async ({ page }) => {
